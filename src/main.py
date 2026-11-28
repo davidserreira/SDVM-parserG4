@@ -1,17 +1,28 @@
-"""Faz o parsing de programas SDVM e imprime a AST em árvore.
+"""Parser, análise de smells/métricas/TD, refactoring e injeção de smells em SDVM.
 
 Uso (a partir de src, com o venv ativo):
   python main.py <ficheiro> [<ficheiro> ...]   imprime a AST de cada ficheiro
   python main.py --all                         testa todos os exemplos da spec (OK/FALHA)
+  python main.py --pretty <ficheiro>           imprime o código a partir da AST
+  python main.py --analyze <ficheiro> ...      métricas, smells e Technical Debt
+  python main.py --refactor <ficheiro>         código depois dos refactorings automáticos
+  python main.py --inject N [--seed S] <fich.> código com N smells injetados ao acaso
+  python main.py --compare [--inject N] [--seed S] <ficheiro>
+                                               tabela original / injetado / refatorado
 """
 
+import argparse
+import random
 import sys
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 
 from parsy import ParseError
 
+from metrics import analyze, format_report
 from parser_sdvm import program
+from pretty_printer import pretty
+from smells import BY_CODE, inject, refactor
 
 # ALTERADO (23/10/2026): era `parents[2]` quando o ficheiro estava numa subpasta de src.
 # Agora está em src, por isso `parents[1]` já é a raiz do repositório.
@@ -82,14 +93,95 @@ def check_examples():
     return ok == len(files)
 
 
-def main(args):
-    if not args:
-        print(__doc__)
-        return 2
-    if args == ["--all"]:
+def load(path):
+    """(AST, texto) ou None com mensagem de erro."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+        return program.parse(text), text
+    except FileNotFoundError:
+        print(f"=== {path}: o ficheiro não existe")
+    except ParseError as e:
+        print(f"=== {path}: erro de sintaxe\n{e}")
+    return None
+
+
+def injected(ast, n, seed):
+    rng = random.Random(seed)
+    new, log = inject(ast, n, rng)
+    header = f"// {len(log)} smells injetados (seed {seed}): " + ", ".join(
+        f"{c} ({BY_CODE[c].name})" for c in log)
+    return new, header
+
+
+def compare(ast, text, n, seed):
+    rows = [("original", analyze(ast, text))]
+    if n:
+        ast, _ = injected(ast, n, seed)
+        rows.append((f"injetado ({n})", analyze(ast)))
+    rows.append(("refatorado", analyze(refactor(ast))))
+
+    print(f"{'versão':<16}{'NCLOC':>6}{'CC':>5}{'smells':>8}{'TD (min)':>10}{'ratio':>8}{'rating':>8}")
+    for name, r in rows:
+        cc = sum(f.cc for f in r.functions)
+        print(f"{name:<16}{r.ncloc:>6}{cc:>5}{len(r.findings):>8}{r.td.principal:>10}"
+              f"{r.td.ratio:>8.1%}{r.td.rating:>8}")
+    print()
+    for name, r in rows:
+        smells = ", ".join(f"{c}x{k}" for c, k in sorted(r.smells.items())) or "-"
+        print(f"{name:<16}{smells}")
+
+
+def main(argv):
+    # o terminal do Windows não é UTF-8 por omissão
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="testa todos os exemplos da spec")
+    mode.add_argument("--pretty", action="store_true", help="imprime o código a partir da AST")
+    mode.add_argument("--analyze", action="store_true", help="métricas, smells e Technical Debt")
+    mode.add_argument("--refactor", action="store_true", help="aplica os refactorings automáticos")
+    mode.add_argument("--compare", action="store_true", help="original / injetado / refatorado")
+    ap.add_argument("--inject", type=int, metavar="N", help="injeta N smells aleatórios")
+    ap.add_argument("--seed", type=int, default=0, help="semente da injeção (reprodutível)")
+    ap.add_argument("files", nargs="*")
+    args = ap.parse_args(argv)
+
+    if args.all:
         return 0 if check_examples() else 1
-    results = [print_ast(path) for path in args]
-    return 0 if all(results) else 1
+    if not args.files:
+        ap.print_help()
+        return 2
+
+    ok = True
+    for path in args.files:
+        loaded = load(path)
+        if loaded is None:
+            ok = False
+            continue
+        ast, text = loaded
+        if args.analyze:
+            print(f"=== {path}")
+            print(format_report(analyze(ast, text)))
+        elif args.refactor:
+            new = refactor(ast)
+            print(pretty(new), end="")
+            before, after = analyze(ast, text).td, analyze(new).td
+            print(f"// TD: {before.principal} -> {after.principal} min "
+                  f"(rating {before.rating} -> {after.rating})")
+        elif args.compare:
+            print(f"=== {path}")
+            compare(ast, text, args.inject or 0, args.seed)
+        elif args.inject is not None:
+            new, header = injected(ast, args.inject, args.seed)
+            print(header)
+            print(pretty(new), end="")
+        elif args.pretty:
+            print(pretty(ast), end="")
+        else:
+            ok = print_ast(path) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

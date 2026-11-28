@@ -1,58 +1,155 @@
-# Projeto SDVM — Análise Técnica, Arquitetura e Catálogo de Smells
+# Projeto SDVM: plano e arquitetura (versão revista)
 
-## 1. Análise Técnica do `pyztrategic` face à AST (`ast_sdvm.py`)
+Esta versão revê o plano anterior com base em duas coisas:
 
-A análise aos ficheiros `strategy.py` e `zipper.py` da biblioteca `pyztrategic` revelou quatro detalhes técnicos importantes a ter em conta na integração com a vossa `ast_sdvm.py`:
+- testes reais do `pyztrategic` sobre a nossa AST;
+- os slides da cadeira (`teoricas/BLACKBOARD`: CodeSmells, ProgramRefactoring, TechnicalDebt, SoftwareMetrics, StrategicProgramming).
 
-* **`once_randomTP` não está implementado em `strategy.py`:** O ficheiro inclui `full_tdTP`, `full_buTP`, `once_tdTP`, `once_buTP`, `innermost`, `outermost`, `full_tdTU` e `full_buTU`, mas não inclui `once_randomTP`. Terá de ser implementado num módulo auxiliar, recolhendo as posições válidas com o *zipper* e aplicando a transformação numa posição escolhida uniformemente ao acaso.
-* **Tratamento de `None` em `zipper.py`:** A função `noPrimitive` apenas exclui `(int, float, bool, str)`. Como a AST utiliza vários campos opcionais (`orelse: Stmt | None`, `init: Exp | None`, etc.), chamar `tup(None)` lança `AttributeError`. Nas estratégias `allTPdown`/`allTUdown` essa exceção é capturada, mas em métodos como `preorder_iter()` ou navegação direta provoca erro. A solução limpa passa por criar um construtor `to_sdvm_zipper(ast)` que trata `None` como folha, sem precisar de alterar os ficheiros originais da biblioteca.
-* **Compatibilidade com a AST:** O `zipper.py` suporta listas (`list[Stmt]`, `list[Decl]`) e reconstrói instâncias de `dataclass` via `type(node)(*children)`, o que encaixa diretamente em todas as classes de `ast_sdvm.py` (incluindo `Break` e `Continue`).
-* **Regra para `innermost`:** Quando um *worker* não transforma um nó, tem de lançar `StrategicError` (e ser envolvido com `adhocTP(failTP, worker, z)`), caso contrário `innermost` entra em recursão infinita.
+Já existe um **primeiro esboço** que implementa o plano. Os módulos estão em `src/` e os testes em `tests/`. As decisões marcadas com 🗳️ são para o grupo discutir.
 
----
+## 0. Tarefas e o que as cobre
 
-## 2. Proposta de Arquitetura (em `src/`)
+| Tarefa (enunciado) | Onde | Estado do esboço |
+| :--- | :--- | :--- |
+| Parser + AST | `parser_sdvm.py`, `ast_sdvm.py` | feito (15/15 exemplos) |
+| Catálogo de smells e refactorings | `smells.py` (`SMELLS`), §3 | 16 smells |
+| Refactoring / eliminação de smells | `smells.refactor` (`innermost`) | 7 smells automáticos |
+| Injeção aleatória de smells (`once_randomTP`) | `strategies_ext.once_randomTP`, `smells.inject` | 7 smells injetáveis |
+| Cálculo de Technical Debt | `metrics.technical_debt`, §4 | feito |
+| Métricas (LOC, ifs, CC, nº de smells, TD, ...) | `metrics.py`, §5 | feito, com Halstead |
+| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 22 testes |
 
-Para manter o repositório organizado e modular, o trabalho pode ser dividido em 5 módulos novos integrados no `main.py` existente:
+## 1. O `pyztrategic` aplicado à nossa AST (verificado com testes)
 
-1. **`pretty_printer.py`** — Converte qualquer `Program` (AST) de volta para código SDVM válido e indentado, permitindo inspecionar e voltar a fazer *parsing* do código após *refactorings* e injeção de *smells*.
-2. **`strategies_ext.py`** — *Wrapper* seguro `to_sdvm_zipper` (à prova de `None`) e implementação de `once_randomTP` (e `n_randomTP` para injetar $k$ *smells* aleatórios).
-3. **`smells.py`** — Catálogo de *smells*, deteção com estratégias `TU` (`full_tdTU`), eliminação/*refactoring* com estratégias `TP` (`innermost` / `full_buTP`) e injeção inversa de *smells* com `once_randomTP`.
-4. **`metrics.py`** — Cálculo de métricas de código fonte (LOCs, número de funções, `if`s, ciclos, profundidade máxima de aninhamento, complexidade ciclomática de McCabe, contagem de *smells* por tipo) e modelo de cálculo de **Technical Debt (TD)**.
-5. **`main.py` (extensão da CLI)** — Novos comandos sobre os exemplos da `spec` ou ficheiros individuais:
-   * `--analyze`: analisa o ficheiro e lista *smells*, métricas e TD.
-   * `--refactor`: aplica os *refactorings* automáticos e imprime/exporta o código limpo.
-   * `--inject N`: injeta $N$ *smells* aleatórios no programa.
-   * `--compare`: gera um relatório comparativo (antes vs. depois) evidenciando a redução de *smells* e de *Technical Debt*.
+A biblioteca foi copiada **sem alterações** de `praticas/TP7` para `src/pyztrategic/`, para que o repositório funcione sozinho. Requer Python ≥ 3.12. Todas as correções estão em `src/strategies_ext.py`.
 
----
+| Problema | Verificação | Solução no esboço |
+| :--- | :--- | :--- |
+| Não existe `once_randomTP` (só existe no Ztrategic em Haskell) | confirmado | implementado: recolhe as posições onde o worker tem sucesso e aplica-o numa delas, escolhida uniformemente com um `random.Random(seed)` |
+| `noPrimitive(None)` é True, por isso `tup(None)` rebenta (`orelse`, `init`, `cond`, `update` opcionais) | `preorder_iter()` e a navegação direta rebentam; as estratégias `full_*` e `innermost` funcionam porque apanham o erro | `to_sdvm_zipper(ast)` trata `None` como folha |
+| **`once_tdTP` e `once_buTP` falham sempre** com esta AST (nas folhas `str`, `down()` devolve None e o erro não é apanhado) | confirmado, mesmo em programas sem `None` | **não usar**; usar `once_randomTP` ou `innermost` |
+| `innermost` com um worker que não falha não termina | `RecursionError` | os workers acabam sempre em `case _: fail()` |
+| `adhocTP` e `adhocTU` **engolem** `AttributeError`, `ValueError` e `TypeError`, por isso um bug no worker parece "não se aplica" | confirmado | os wrappers `tp`/`tpz`/`tu`/`tuz` convertem esses erros em `WorkerError`, que nenhuma travessia apanha |
+| Um worker que devolve `None`, por exemplo um `match` sem `case _`, transforma o programa inteiro em `None` | confirmado | `tp`/`tpz` lançam `WorkerError` |
+| `mkNode` reconstrói as dataclasses com `type(node)(*children)` | funciona com todas as classes da AST, listas, `Break` e `Continue` | — |
 
-## 3. Catálogo de Smells Proposto
+Convenções:
+- `full_tdTP`/`full_buTP` precisam de um worker que nunca falha. É o `adhocTP(idTP, …)` da teórica, aqui `try_tp(tp(w))`.
+- `innermost` e `once_randomTP` precisam de um worker que falha. É o `adhocTP(failTP, …)`, aqui `tp(w)`.
 
-Dividir o catálogo em dois grupos garante a cobertura tanto dos *refactorings* automáticos/injetáveis (ao estilo *AutoRefactor* / *hlint* / *Ztrategic*) como dos *smells* estruturais de linguagens procedurais abordados nas aulas:
+## 2. Arquitetura (`src/`)
 
-| Grupo | Smell | Deteção (`TU`) | Refactoring (`TP`) | Injeção (`once_randomTP`) | Custo TD (min) |
-| :--- | :--- | :---: | :--- | :--- | :---: |
-| **Lógicos / Controlo** | **Redundant Boolean** (`x == true`, `!!e`, `e && true`, `if (c) return true; else return false;`) | Sim | Simplifica para `x`, `e`, `return c;` | `e` $\to$ `e == true` ou `!!e` | 5 |
-| **Lógicos / Controlo** | **Collapsible Nested `if`** (`if (a) { if (b) { s } }`) | Sim | Funde para `if (a && b) { s }` | `if (a && b) { s }` $\to$ `if (a) { if (b) { s } }` | 10 |
-| **Lógicos / Controlo** | **Dead Code** (instruções após `return`/`break`/`continue`; `if (false)`; `while (false)`) | Sim | Remove código inalcançável / simplifica ramo constante | Insere `if (false) { ... }` ou código após `return` | 10 |
-| **Lógicos / Controlo** | **Redundant `if` / Identical Branches** (`if (c) { A } else { A }`) | Sim | Substitui por `A` | `s` $\to$ `if (true) { s } else { s }` | 10 |
-| **Expressões** | **Redundant Arithmetic / Constant Folding** (`e + 0`, `e * 1`, `e * 0`, `2 + 3`) | Sim | Simplifica expressão / avalia constantes | `e` $\to$ `e + 0` ou `e * 1` | 5 |
-| **Variáveis** | **Self-Assignment** (`x = x;`) | Sim | Remove atribuição redundante | Insere `x = x;` após atribuição a `x` | 5 |
-| **Variáveis** | **Unused Variable** (variável local declarada e nunca lida) | Sim | Remove declaração não usada (se inicializador sem efeitos secundários) | Insere `int _unused = 0;` num bloco | 10 |
-| **Estruturais (Non-OO)** | **Long Function** (> 30 LOCs / instruções) | Sim | *Reportado no diagnóstico* | — | 30 |
-| **Estruturais (Non-OO)** | **Long Parameter List** ($\ge 4$ parâmetros) | Sim | *Reportado no diagnóstico* | — | 20 |
-| **Estruturais (Non-OO)** | **Deep Nesting** (aninhamento > 3 níveis) | Sim | *Reportado no diagnóstico* | — | 20 |
-| **Estruturais (Non-OO)** | **Global Mutable State** (variável global modificada em funções) | Sim | *Reportado no diagnóstico* | — | 25 |
-| **Estruturais (Non-OO)** | **Magic Numbers** (literais numéricos fora de `{0, 1, -1}` em expressões) | Sim | *Reportado no diagnóstico* | — | 5 |
-| **Estruturais (Non-OO)** | **Short Identifier Names** (variáveis/funções de 1 carácter fora de contadores de `for`) | Sim | *Reportado no diagnóstico* | — | 5 |
-| **Estruturais (Non-OO)** | **Duplicated Code** (blocos/sequências de instruções idênticas repetidas) | Sim | *Reportado no diagnóstico* | — | 25 |
+| Módulo | Responsabilidade |
+| :--- | :--- |
+| `ast_sdvm.py`, `parser_sdvm.py` | AST e parser (parsy) |
+| `pretty_printer.py` | AST → código, com os parênteses mínimos e chavetas contra o dangling else. Garante `parse(pretty(p)) == p` |
+| `strategies_ext.py` | `to_sdvm_zipper`, os wrappers `tp`/`tpz`/`tu`/`tuz`, `try_tp`, `first_of`, `once_randomTP`, `n_randomTP`, `ancestors`, `parent` |
+| `analysis.py` | `Context`: globais, funções, **tipos** das expressões, `is_pure` (sem chamadas), nomes novos |
+| `smells.py` | Catálogo (`SMELLS`) com `detect` (TU), `refactor` (TP) e `inject` (TP aleatória). Funções `detect(p)`, `refactor(p)` e `inject(p, n, rng)` |
+| `metrics.py` | Métricas, Halstead, TD e o relatório em texto |
+| `main.py` | CLI (ver abaixo) |
 
----
+O worker recebe só o nó (`tp`/`tu`) ou o nó e o zipper (`tpz`/`tuz`). O zipper dá acesso ao contexto: a função que contém o nó, o pai, os antepassados. Os smells que dependem de contexto usam a versão com zipper (Unused Variable, Global Mutable State, contadores do `for`, profundidade de aninhamento, tipos).
 
-## 4. Modelo de Cálculo de Technical Debt (TD)
+```
+python main.py --all                              # parse dos exemplos da spec
+python main.py --pretty   <ficheiro>
+python main.py --analyze  <ficheiro> ...          # métricas + smells + TD
+python main.py --refactor <ficheiro>              # código limpo + TD antes/depois
+python main.py --inject 5 --seed 3 <ficheiro>     # código com 5 smells (reprodutível)
+python main.py --compare --inject 6 --seed 3 <ficheiro>   # original / injetado / refatorado
+python -m unittest discover tests -v              # a partir da raiz do repositório
+```
 
-O *Technical Debt* é calculado ao estilo **SQALE / SonarQube**:
+## 3. Catálogo de smells
 
-* **Esforço de Remediação (em minutos):** Soma do custo estimado de correção de todos os *smells* detetados no programa, acrescido de uma penalização por complexidade ciclomática acima do limiar definido por função.
-* **TD Ratio:** Relação entre o esforço total de remediação e o custo estimado de desenvolvimento do programa com base no seu tamanho em LOCs, permitindo comparar objetivamente a qualidade do código antes e depois da refatoração.
+**Princípio:** um refactoring não muda o comportamento (ProgramRefactoring, slide 5), e a spec manda usar a semântica de C. Por isso, quando a regra depende do tipo ou de efeitos e não há certeza, **não se aplica**.
+
+**Smells automáticos:** a deteção é exatamente "as posições onde o refactoring se aplica". Assim, deteção, eliminação e TD ficam coerentes ("TD removal = refactorings", TechnicalDebt, slide 19), e cada injeção é desfeita pelo refactoring correspondente.
+
+### 3.1 Automáticos (deteção + refactoring + injeção)
+
+| Código | Smell (base teórica) | Refactoring e condição de segurança | Injeção | TD (min) |
+| :--- | :--- | :--- | :--- | :---: |
+| RB | **Redundant Boolean** (hlint, Stinky "redundant boolean check") | `e == true`, `e != false`, `!!e`, `e && true`, `e \|\| false` → `e`; `e == false` → `!e`; `if (c) return true; else return false;` → `return c;`. **Só se `e`/`c` for `bool`** (em C, `2 == true` é falso) | `e` bool → `e == true` ou `!!e` | 5 |
+| CI | **Collapsible Nested If** (AutoRefactor CollapseIfStatements) | `if (a) { if (b) s }` → `if (a && b) s`. **Só sem `else`** em nenhum dos dois; o printer põe parênteses quando há `\|\|` | `if (a && b) s` → `if (a) { if (b) s }` | 10 |
+| DC | **Dead Code** (ProgramRefactoring, slide 10; AutoRefactor `if(false)`) | remove instruções depois de `return`/`break`/`continue` num bloco; `if (true) A else B` → `A`; `if (false) A else B` → `B`; remove `while (false)` | cópia de uma instrução dentro de `if (false) { }` ou depois do `return` final | 10 |
+| IB | **Identical Branches** (AutoRefactor CommonCodeInIfElse) | `if (c) A else A` → `A`. **Só se `c` não tiver chamadas** | `s` → `if (p > 0) s else s`, com `p` um parâmetro int. Nunca envolve declarações (mudaria o âmbito) e não usa `if (true)` (seria também DC) | 10 |
+| RA | **Redundant Arithmetic** (Let.hs / ficha de estratégias: `x+0`, `x*1`) | `e + 0`, `e - 0`, `e * 1`, `e / 1` → `e`. **Só se `e` for int/double** (`c + 0` com `c` char imprime 97). `e * 0` → `0` **só com `e` int e sem chamadas** | `e` → `e + 0` ou `e * 1` | 5 |
+| SA | **Self-Assignment** (variante de dead code; regra comum no SonarQube) | remove `x = x;` | `x = x;` depois de uma atribuição a `x` | 5 |
+| UV | **Unused Variable** (variante de dead code) | remove a declaração local nunca lida, **se nunca for escrita e o inicializador não tiver chamadas**; nos outros casos só a reporta. Conservador com shadowing | `int tempN = 0;` no início de uma função (nome novo; os identificadores não podem começar por `_`) | 10 |
+
+### 3.2 Estruturais (deteção, entram no diagnóstico e no TD)
+
+Os limiares vêm dos slides de CodeSmells 17–25 (smells em código não-OO). Estão em `smells.py`. 🗳️
+
+| Código | Smell | Regra no esboço | Refactoring da teoria (trabalho futuro) | TD (min) |
+| :--- | :--- | :--- | :--- | :---: |
+| LF | Long Function | NCLOC (pretty) > **40** (slides: ~40–50; o plano antigo usava 30) | Extract Function | 30 |
+| LP | Long Parameter List | ≥ 4 parâmetros | Introduce Parameter Object (não há structs: só reportar) | 20 |
+| DN | Deep Nesting | profundidade de if/while/for > 3 (`else if` não conta como mais um nível) | Extract Function / guard clauses | 20 |
+| GM | Global Mutable State | função escreve numa global (atribuição ou `read`) | Replace Global with Parameter | 25 |
+| MN | Magic Number | literal fora de {0, 1}; não conta o valor que inicializa uma declaração (`int max = 100;` já lhe dá nome) | Name the Constant (cuidado: sem `const`, introduz uma global, logo GM) | 5 |
+| MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant | 5 |
+| SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica, automatizável) | 5 |
+| CX | Complex Conditional | **novo** (CodeSmells, slide 16): ≥ 3 operadores `&&`/`\|\|` numa condição | Decompose Conditional | 15 |
+| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios | Extract Function | 25 |
+
+Não se aplicam ao SDVM: Feature Envy e Switch Statements, porque não há módulos nem `switch`. Comments e Long Lines precisariam do texto original, porque a AST perde os comentários.
+
+## 4. Technical Debt
+
+Teoria (TechnicalDebt, slides 3–7): **principal** = esforço para refazer (refactoring); **juro** = esforço extra de manutenção enquanto a dívida não é paga. O cálculo concreto segue o SonarQube (o modelo SQALE simplificado):
+
+```
+Principal  P   = Σ custo(smell)  +  Σ_funções max(0, CC(f) − 10) × 1 min
+Custo dev  C   = NCLOC × 30 min                      (valor por omissão do SonarQube)
+TD ratio   TDR = P / C
+Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
+```
+
+- O NCLOC é medido sobre o código **pretty-printed** (solução "common layout" dos slides de métricas), por isso antes e depois são comparáveis.
+- O **juro não é mensurável estaticamente**. Isto deve ser dito no relatório. Uma hipótese de proxy é pesar o custo de cada smell pelo número de chamadas à função onde está (fan-in). 🗳️
+- Os custos por smell (coluna TD) são estimativas nossas. 🗳️ Convém justificá-los no relatório. Uma referência possível são os tempos das regras equivalentes no SonarQube.
+
+## 5. Métricas (`metrics.py`)
+
+| Métrica | Definição adotada |
+| :--- | :--- |
+| LOC / NCLOC | linhas físicas do ficheiro / linhas não vazias do código pretty-printed |
+| Contagens | funções, globais, parâmetros, ifs, ciclos (while + for), returns |
+| **CC (McCabe)** | `CC = 1 + nº de if/while/for + nº de &&/\|\|` por função. Equivale a `E − N + 2P` no grafo de controlo; conta o curto-circuito, como o SonarQube 🗳️ |
+| Aninhamento | profundidade máxima de if/while/for |
+| **Halstead** | operadores = símbolos de operação, `=`, `[]`, chamadas `f()`, casts e palavras-chave das instruções; operandos = identificadores e literais. `V = N log₂ n`, `D = (n1/2)·(N2/n2)`, `E = D·V` |
+| Smells e TD | contagem por tipo; §4 |
+
+## 6. Estratégias usadas em cada tarefa
+
+| Tarefa | Estratégia | Porquê |
+| :--- | :--- | :--- |
+| Deteção de smells, métricas | `full_tdTU` + `tu`/`tuz` | recolher e contar é TU; cada worker devolve uma lista |
+| Eliminação de smells | **um único `innermost`** com todos os workers (`first_of`), repetido até ao ponto fixo | as regras ativam-se umas às outras (p.ex. `(1+0)+0`, ou IB → DC); uma só passagem com `full_tdTP` deixava casos por tratar |
+| Sub-transformações locais (p.ex. remover declarações) | `full_tdTP` + `try_tp` | uma passagem chega |
+| Injeção | `once_randomTP` com seed; em cada passo escolhe-se primeiro o tipo de smell (entre os que têm candidatos), depois a posição | mutation testing (StrategicProgramming §4.5); reprodutível |
+
+## 7. Validação
+
+`tests/test_sdvm.py` (unittest, cerca de 6 s, sem dependências extra):
+
+- `parse(pretty(p)) == p` para todos os exemplos, mais o dangling else e os parênteses;
+- os bugs nos workers não são engolidos; o `once_randomTP` é reprodutível;
+- **salvaguardas de semântica**: `x == true` com `x` int, `c + 0` com `c` char, `f() * 0` e `if (f() > 0) A else A` não são transformados;
+- cada smell é detetado e, se for automático, eliminado;
+- **propriedade principal**: para cada exemplo e cada seed, o código injetado é válido, tem mais TD que o original e `refactor(inject(p)) == p`. Também verificado à parte com 300 casos (15 exemplos × 20 seeds × 8 injeções), sem falhas;
+- CC (`is_prime` = 4, `main` = 2), Halstead e TD em casos calculados à mão.
+
+## 8. Próximos passos
+
+1. 🗳️ Rever os limiares e os custos de TD em grupo e justificá-los no relatório.
+2. **Mini-interpretador SDVM** para comparar o output do original, do injetado e do refatorado. É a validação mais forte de que o refactoring preserva a semântica.
+3. Refactorings dos smells estruturais: **Rename** (SI) e **Name the Constant** (MN/MS) são automatizáveis com estratégias.
+4. Constant folding com a semântica de C (`-7/2 == -3`, `%` com o sinal do dividendo, nunca dobrar divisões por zero).
+5. Ambiente de tipos com âmbito por bloco (hoje é por função e conservador).
+6. Linhas nos findings: o parser não guarda posições. Com o parsy dá para usar `.mark()`.
+7. Experiências para o relatório: TD ao longo de N injeções e do refactoring (monitorização, TechnicalDebt slides 14–15), e comparação com o SonarQube sobre os mesmos programas.
+8. Afinar a injeção: a CI só tem candidatos quando já existe um `&&` sem `else`, por isso é rara nos exemplos.

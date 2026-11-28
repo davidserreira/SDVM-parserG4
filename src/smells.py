@@ -1,0 +1,612 @@
+"""Catálogo de smells: deteção (TU), refactoring (TP com `innermost`) e injeção
+(`once_randomTP`). Ver a tabela no plano (§3).
+
+Smells automáticos: a deteção é "as posições onde o refactoring se aplica", por isso
+detetar e eliminar ficam sempre coerentes ("TD removal = refactorings", TechnicalDebt
+slide 19), e cada injeção é exatamente desfeita pelo refactoring correspondente.
+Smells estruturais: só deteção (entram no diagnóstico e no TD).
+
+Regra de ouro: um refactoring não muda o comportamento. Em caso de dúvida sobre tipos
+ou efeitos, a regra não se aplica (ver analysis.py).
+"""
+
+import copy
+import random
+from collections import Counter
+from dataclasses import dataclass
+from typing import Callable
+
+from analysis import Context, is_pure
+from ast_sdvm import *
+from pretty_printer import dangles, pretty
+from pyztrategic.strategy import StrategicError, full_tdTP, innermost
+from strategies_ext import (
+    ancestors, apply_tp, collect, fail, first_of, once_randomTP, parent,
+    to_sdvm_zipper, tp, tpz, try_tp, tu, tuz,
+)
+
+# Limiares (CodeSmells, slides 17–25: função > ~40–50 linhas, >= 4 parâmetros,
+# indentação > 3–4 níveis). Ficam aqui para serem fáceis de discutir/afinar.
+LONG_FUNCTION_NCLOC = 40
+LONG_PARAMETER_LIST = 4
+DEEP_NESTING = 3
+COMPLEX_CONDITION_OPS = 3          # nº de && / || numa condição
+MAGIC_NUMBER_ALLOWED = {0, 1}
+DUPLICATE_WINDOW = 3               # nº de instruções seguidas iguais
+
+STMTS = (Block, VarDecl, ArrayDecl, Assign, IndexAssign, If, While, For,
+         Return, Print, Read, Break, Continue, CallStmt)
+EXPS = (IntLit, FloatLit, CharLit, StringLit, BoolLit, Var, Index, Call, Cast,
+        Pos, Neg, Not, Or, And, Eq, Neq, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Mod)
+CONTROL = (If, While, For)
+JUMPS = (Return, Break, Continue)
+
+
+@dataclass
+class Finding:
+    code: str
+    function: str | None
+    detail: str
+
+
+@dataclass
+class Smell:
+    code: str
+    name: str
+    group: str
+    cost: int                                   # minutos de remediação (principal do TD)
+    detect: Callable[[Context], list[Finding]]
+    refactor: Callable | None = None            # ctx -> worker(node, z)
+    inject: Callable | None = None              # (ctx, rng) -> worker(node, z)
+
+
+# --------------------------------------------------------------------- utilitários
+
+def short(node, width=70):
+    lines = pretty(node).strip().splitlines()
+    s = lines[0] + (" ..." if len(lines) > 1 else "")
+    return s if len(s) <= width else s[:width - 3] + "..."
+
+
+def stmt_position(z):
+    """True se o nó em `z` está numa posição de instrução: elemento de um bloco ou
+    corpo de if/while/for (exclui p.ex. o `init`/`update` do for e o corpo da função)."""
+    node = z.node()
+    if not isinstance(node, STMTS):
+        return False
+    up = z.up()
+    if up is None:
+        return False
+    p = up.node()
+    if isinstance(p, list):
+        gp = up.up()
+        return gp is not None and isinstance(gp.node(), Block)
+    match p:
+        case If():
+            return node is p.then or node is p.orelse
+        case While() | For():
+            return node is p.body
+    return False
+
+
+def functions(ctx):
+    return list(ctx.functions.values())
+
+
+def detect_by_refactor(code, refactor):
+    """Deteção = posições onde o worker de refactoring se aplica."""
+    def detect(ctx):
+        worker = refactor(ctx)
+
+        def finder(node, z):
+            worker(node, z)                     # StrategicError se não se aplica
+            return [Finding(code, ctx.function_at(z), short(node))]
+        return collect(tuz(finder), ctx.program)
+    return detect
+
+
+# ===================================================================== Smells automáticos
+
+# --- RB: Redundant Boolean ------------------------------------------------------------
+
+def _returned_bool(s):
+    match s:
+        case Return(BoolLit(b)) | Block([Return(BoolLit(b))]):
+            return b
+    return None
+
+
+def rb_refactor(ctx):
+    def redundant_boolean(node, z):
+        if not isinstance(node, (Eq, Neq, Not, And, Or, If)):
+            fail()
+        env = ctx.env_at(z)
+
+        def is_bool(e):
+            return ctx.type_of(e, env) == "bool"
+
+        match node:
+            case (Eq(e, BoolLit(True)) | Eq(BoolLit(True), e)
+                  | Neq(e, BoolLit(False)) | Neq(BoolLit(False), e)) if is_bool(e):
+                return e
+            case (Eq(e, BoolLit(False)) | Eq(BoolLit(False), e)
+                  | Neq(e, BoolLit(True)) | Neq(BoolLit(True), e)) if is_bool(e):
+                return Not(e)
+            case Not(Not(e)) if is_bool(e):
+                return e
+            case (And(e, BoolLit(True)) | And(BoolLit(True), e)
+                  | Or(e, BoolLit(False)) | Or(BoolLit(False), e)) if is_bool(e):
+                return e
+            case If(c, then, orelse) if orelse is not None and is_bool(c):
+                # if (c) return true; else return false;  ->  return c;
+                b1, b2 = _returned_bool(then), _returned_bool(orelse)
+                if b1 is not None and b2 is not None and b1 != b2:
+                    return Return(c if b1 else Not(c))
+        fail()
+    return redundant_boolean
+
+
+def rb_inject(ctx, rng):
+    def add_redundant_boolean(node, z):
+        if not isinstance(node, EXPS) or isinstance(node, BoolLit):
+            fail()
+        if isinstance(node, (Eq, Neq)) and (isinstance(node.left, BoolLit) or isinstance(node.right, BoolLit)):
+            fail()
+        if isinstance(parent(z), Not) or (isinstance(node, Not) and isinstance(node.operand, Not)):
+            fail()                              # evita `!!!!e`: não acumula sobre si próprio
+        if ctx.type_of(node, ctx.env_at(z)) != "bool":
+            fail()
+        return Eq(node, BoolLit(True)) if rng.random() < 0.5 else Not(Not(node))
+    return add_redundant_boolean
+
+
+# --- RA: Redundant Arithmetic ---------------------------------------------------------
+
+def ra_refactor(ctx):
+    def redundant_arithmetic(node, z):
+        if not isinstance(node, (Add, Sub, Mul, Div)):
+            fail()
+        env = ctx.env_at(z)
+
+        def t(e):
+            return ctx.type_of(e, env)
+
+        match node:
+            # char/bool ficam de fora: `c + 0` é int, `c` é char (o print muda)
+            case (Add(e, IntLit(0)) | Add(IntLit(0), e) | Sub(e, IntLit(0))
+                  | Mul(e, IntLit(1)) | Mul(IntLit(1), e) | Div(e, IntLit(1))) if t(e) in ("int", "double"):
+                return e
+            case (Add(e, FloatLit(0.0)) | Add(FloatLit(0.0), e) | Sub(e, FloatLit(0.0))
+                  | Mul(e, FloatLit(1.0)) | Mul(FloatLit(1.0), e) | Div(e, FloatLit(1.0))) if t(e) == "double":
+                return e
+            # só int (com double, 0.0 != 0) e só sem chamadas (senão perdiam-se efeitos)
+            case (Mul(e, IntLit(0)) | Mul(IntLit(0), e)) if t(e) == "int" and is_pure(e):
+                return IntLit(0)
+        fail()
+    return redundant_arithmetic
+
+
+def ra_inject(ctx, rng):
+    def add_redundant_arithmetic(node, z):
+        if not isinstance(node, EXPS):
+            fail()
+        if isinstance(node, (IntLit, FloatLit)) and node.value in (0, 1):
+            fail()                              # evita injetar sobre o que já injetou
+        if ctx.type_of(node, ctx.env_at(z)) not in ("int", "double"):
+            fail()
+        return Add(node, IntLit(0)) if rng.random() < 0.5 else Mul(node, IntLit(1))
+    return add_redundant_arithmetic
+
+
+# --- SA: Self-Assignment --------------------------------------------------------------
+
+def _self_assign(s):
+    return isinstance(s, Assign) and s.value == Var(s.name)
+
+
+def sa_detect(ctx):
+    def finder(node, z):
+        if not isinstance(node, Block):
+            fail()
+        return [Finding("SA", ctx.function_at(z), short(s)) for s in node.stmts if _self_assign(s)]
+    return collect(tuz(finder), ctx.program)
+
+
+def sa_refactor(ctx):
+    def remove_self_assignment(node, z):
+        if isinstance(node, Block) and any(_self_assign(s) for s in node.stmts):
+            return Block([s for s in node.stmts if not _self_assign(s)])
+        fail()
+    return remove_self_assignment
+
+
+def sa_inject(ctx, rng):
+    def add_self_assignment(node, z):
+        if not isinstance(node, Block):
+            fail()
+        idx = [i for i, s in enumerate(node.stmts) if isinstance(s, Assign) and not _self_assign(s)]
+        if not idx:
+            fail()
+        i = rng.choice(idx)
+        name = node.stmts[i].name
+        return Block(node.stmts[:i + 1] + [Assign(name, Var(name))] + node.stmts[i + 1:])
+    return add_self_assignment
+
+
+# --- DC: Dead Code --------------------------------------------------------------------
+
+def _dead_in_block(stmts):
+    """Descrição do código morto num bloco: if/while com condição constante e
+    instruções depois de return/break/continue."""
+    found = []
+    for i, s in enumerate(stmts):
+        match s:
+            case If(BoolLit(b), _, _):
+                found.append(f"if ({'true' if b else 'false'})")
+            case While(BoolLit(False), _):
+                found.append("while (false)")
+        if isinstance(s, JUMPS) and i < len(stmts) - 1:
+            found.append(f"{len(stmts) - i - 1} instrução(ões) depois de {short(s)}")
+            break
+    return found
+
+
+def dc_detect(ctx):
+    def finder(node, z):
+        if not isinstance(node, Block):
+            fail()
+        return [Finding("DC", ctx.function_at(z), d) for d in _dead_in_block(node.stmts)]
+    return collect(tuz(finder), ctx.program)
+
+
+def dc_refactor(ctx):
+    def remove_dead_code(node, z):
+        if not isinstance(node, Block) or not _dead_in_block(node.stmts):
+            fail()
+        new = []
+        for s in node.stmts:
+            match s:
+                case If(BoolLit(True), then, _):
+                    new.append(then)
+                case If(BoolLit(False), _, orelse):
+                    if orelse is not None:
+                        new.append(orelse)
+                case While(BoolLit(False), _):
+                    pass
+                case _:
+                    new.append(s)
+            if isinstance(s, JUMPS):
+                break                           # o resto do bloco é inalcançável
+        return Block(new)
+    return remove_dead_code
+
+
+def dc_inject(ctx, rng):
+    def add_dead_code(node, z):
+        if not isinstance(node, Block):
+            fail()
+        stmts = node.stmts
+        pool = [i for i, s in enumerate(stmts) if isinstance(s, (Assign, IndexAssign, Print, CallStmt))]
+        if not pool:
+            fail()
+        i = rng.choice(pool)
+        if stmts and isinstance(stmts[-1], JUMPS) and rng.random() < 0.5:
+            # cópia de uma instrução depois do return/break/continue final
+            return Block(stmts + [copy.deepcopy(stmts[i])])
+        dead = If(BoolLit(False), Block([copy.deepcopy(stmts[i])]), None)
+        return Block(stmts[:i + 1] + [dead] + stmts[i + 1:])
+    return add_dead_code
+
+
+# --- IB: Identical Branches -----------------------------------------------------------
+
+def _unwrap(s):
+    """`{ s }` em que as chavetas só existem para evitar o dangling else (ver ib_inject)."""
+    match s:
+        case Block([inner]) if dangles(inner):
+            return inner
+    return s
+
+
+def ib_refactor(ctx):
+    def merge_identical_branches(node, z):
+        match node:
+            case If(c, a, b) if b is not None and _unwrap(a) == _unwrap(b) and is_pure(c):
+                return _unwrap(a)
+        fail()
+    return merge_identical_branches
+
+
+def ib_inject(ctx, rng):
+    def duplicate_into_branches(node, z):
+        # declarações nunca: dentro do if passariam a ter âmbito de bloco
+        if isinstance(node, (VarDecl, ArrayDecl)) or not stmt_position(z):
+            fail()
+        env = ctx.env_at(z)
+        f = ctx.functions.get(ctx.function_at(z))
+        ints = [p.name for p in f.params if env.get(p.name) == "int"] if f else []
+        if not ints:
+            fail()
+        # condição pura e não constante (`if (true)` seria também Dead Code)
+        cond = Gt(Var(rng.choice(ints)), IntLit(0))
+        if dangles(node):
+            # `if (c) if (d) s; else ...` faria o else colar-se ao if interior
+            return If(cond, Block([node]), Block([copy.deepcopy(node)]))
+        return If(cond, node, copy.deepcopy(node))
+    return duplicate_into_branches
+
+
+# --- CI: Collapsible If ---------------------------------------------------------------
+
+def ci_refactor(ctx):
+    def collapse_if(node, z):
+        match node:
+            case If(a, If(b, s, None), None) | If(a, Block([If(b, s, None)]), None):
+                return If(And(a, b), s, None)
+        fail()
+    return collapse_if
+
+
+def ci_inject(ctx, rng):
+    def split_if(node, z):
+        match node:
+            case If(And(a, b), s, None):
+                return If(a, Block([If(b, s, None)]), None)
+        fail()
+    return split_if
+
+
+# --- UV: Unused Variable --------------------------------------------------------------
+
+def _usage(f):
+    """Contagens de leituras e escritas de cada nome dentro da função `f`."""
+    def use(node):
+        match node:
+            case Var(name):
+                return [("read", name)]
+            case Assign(name, _) | IndexAssign(name, _, _) | Read(name):
+                return [("write", name)]
+        fail()
+    uses = collect(tu(use), f)
+    return Counter(n for k, n in uses if k == "read"), Counter(n for k, n in uses if k == "write")
+
+
+def _block_decls(f):
+    """Declarações locais em blocos (as do `for` ficam de fora)."""
+    def decl(node, z):
+        if isinstance(node, (VarDecl, ArrayDecl)) and isinstance(parent(z), Block):
+            return [node]
+        fail()
+    return collect(tuz(decl), f.body)
+
+
+def unused_locals(ctx, f):
+    """[(declaração, removível)] das variáveis locais nunca lidas.
+    Conservador: ignora nomes declarados mais de uma vez ou iguais a parâmetros/globais."""
+    reads, writes = _usage(f)
+    decls = _block_decls(f)
+    count = Counter(d.name for d in decls)
+    params = {p.name for p in f.params}
+    result = []
+    for d in decls:
+        if count[d.name] > 1 or d.name in params or d.name in ctx.globals or reads[d.name]:
+            continue
+        inits = [] if d.init is None else (d.init if isinstance(d, ArrayDecl) else [d.init])
+        removable = not writes[d.name] and all(is_pure(e) for e in inits)
+        result.append((d, removable))
+    return result
+
+
+def uv_detect(ctx):
+    return [Finding("UV", f.name, f"'{d.name}' declarada e nunca lida" + ("" if ok else " (só reportada)"))
+            for f in functions(ctx) for d, ok in unused_locals(ctx, f)]
+
+
+def uv_refactor(ctx):
+    def remove_unused_variables(node, z):
+        if not isinstance(node, FuncDef):
+            fail()
+        names = {d.name for d, ok in unused_locals(ctx, node) if ok}
+        if not names:
+            fail()
+
+        def drop(b):
+            if not isinstance(b, Block):
+                fail()
+            return Block([s for s in b.stmts
+                          if not (isinstance(s, (VarDecl, ArrayDecl)) and s.name in names)])
+        return apply_tp(full_tdTP, try_tp(tp(drop)), node)
+    return remove_unused_variables
+
+
+def uv_inject(ctx, rng):
+    name = ctx.fresh("temp")                    # um nome por passo de injeção
+
+    def add_unused_variable(node, z):
+        if not isinstance(node, FuncDef):
+            fail()
+        body = Block([VarDecl("int", name, IntLit(0))] + node.body.stmts)
+        return FuncDef(node.return_type, node.name, node.params, body)
+    return add_unused_variable
+
+
+# ===================================================================== Smells estruturais
+
+def ncloc(text):
+    return sum(1 for line in text.splitlines() if line.strip())
+
+
+def lf_detect(ctx):
+    return [Finding("LF", f.name, f"{n} linhas (limiar {LONG_FUNCTION_NCLOC})")
+            for f in functions(ctx) if (n := ncloc(pretty(f))) > LONG_FUNCTION_NCLOC]
+
+
+def lp_detect(ctx):
+    return [Finding("LP", f.name, f"{len(f.params)} parâmetros")
+            for f in functions(ctx) if len(f.params) >= LONG_PARAMETER_LIST]
+
+
+def nesting_depths(f):
+    """Profundidade de cada if/while/for da função (um `else if` não conta como
+    mais um nível, como no SonarQube)."""
+    def depth(node, z):
+        if not isinstance(node, CONTROL):
+            fail()
+        d, prev = 1, node
+        for u in ancestors(z):
+            n = u.node()
+            if isinstance(n, CONTROL) and not (isinstance(n, If) and n.orelse is prev and isinstance(prev, If)):
+                d += 1
+            prev = n
+        return [d]
+    return collect(tuz(depth), f.body)
+
+
+def dn_detect(ctx):
+    out = []
+    for f in functions(ctx):
+        d = max(nesting_depths(f), default=0)
+        if d > DEEP_NESTING:
+            out.append(Finding("DN", f.name, f"profundidade {d} (limiar {DEEP_NESTING})"))
+    return out
+
+
+def gm_detect(ctx):
+    out = []
+    for f in functions(ctx):
+        _, writes = _usage(f)
+        local = {p.name for p in f.params} | {d.name for d in collect(
+            tu(lambda n: [n] if isinstance(n, (VarDecl, ArrayDecl)) else fail()), f.body)}
+        for name in sorted(writes):
+            if name in ctx.globals and name not in local:
+                out.append(Finding("GM", f.name, f"escreve na global '{name}'"))
+    return out
+
+
+def mn_detect(ctx):
+    def magic(node, z):
+        if not isinstance(node, (IntLit, FloatLit)) or node.value in MAGIC_NUMBER_ALLOWED:
+            fail()
+        if isinstance(parent(z), (VarDecl, ArrayDecl)):
+            fail()                              # `int max = 100;` já dá nome ao valor
+        return [Finding("MN", ctx.function_at(z), short(node))]
+    return collect(tuz(magic), ctx.program)
+
+
+def ms_detect(ctx):
+    strings = collect(tu(lambda n: [n.value] if isinstance(n, StringLit) else fail()), ctx.program)
+    return [Finding("MS", None, f'"{s}" repetida {k} vezes')
+            for s, k in Counter(strings).items() if k >= 2]
+
+
+def si_detect(ctx):
+    def short_name(node, z):
+        match node:
+            case FuncDef(_, name, _, _) | Param(_, name):
+                pass
+            case VarDecl(_, name, _) | ArrayDecl(_, name, _, _) if not isinstance(parent(z), For):
+                pass                            # contadores do for são aceites
+            case _:
+                fail()
+        if len(name) > 1:
+            fail()
+        return [Finding("SI", ctx.function_at(z), f"'{name}'")]
+    return collect(tuz(short_name), ctx.program)
+
+
+def cx_detect(ctx):
+    def complex_condition(node, z):
+        if not isinstance(node, CONTROL) or node.cond is None:
+            fail()
+        ops = len(collect(tu(lambda n: [n] if isinstance(n, (And, Or)) else fail()), node.cond))
+        if ops < COMPLEX_CONDITION_OPS:
+            fail()
+        return [Finding("CX", ctx.function_at(z), f"{ops} operadores lógicos: {short(node.cond)}")]
+    return collect(tuz(complex_condition), ctx.program)
+
+
+def dup_detect(ctx):
+    def windows(node, z):
+        if not isinstance(node, Block):
+            fail()
+        k = DUPLICATE_WINDOW
+        return [(pretty(Block(node.stmts[i:i + k])), ctx.function_at(z))
+                for i in range(len(node.stmts) - k + 1)]
+    seen = collect(tuz(windows), ctx.program)
+    count = Counter(key for key, _ in seen)
+    reported, out = set(), []
+    for key, fn in seen:
+        if count[key] >= 2 and key not in reported:
+            reported.add(key)
+            first = key.strip().splitlines()[1].strip()
+            out.append(Finding("DUP", fn, f"{count[key]} ocorrências de {DUPLICATE_WINDOW} instruções a começar em `{first}`"))
+    return out
+
+
+# ===================================================================== Catálogo
+
+SMELLS = [
+    Smell("RB", "Redundant Boolean", "Lógicos / Controlo", 5,
+          detect_by_refactor("RB", rb_refactor), rb_refactor, rb_inject),
+    Smell("CI", "Collapsible Nested If", "Lógicos / Controlo", 10,
+          detect_by_refactor("CI", ci_refactor), ci_refactor, ci_inject),
+    Smell("DC", "Dead Code", "Lógicos / Controlo", 10, dc_detect, dc_refactor, dc_inject),
+    Smell("IB", "Identical Branches", "Lógicos / Controlo", 10,
+          detect_by_refactor("IB", ib_refactor), ib_refactor, ib_inject),
+    Smell("RA", "Redundant Arithmetic", "Expressões", 5,
+          detect_by_refactor("RA", ra_refactor), ra_refactor, ra_inject),
+    Smell("SA", "Self-Assignment", "Variáveis", 5, sa_detect, sa_refactor, sa_inject),
+    Smell("UV", "Unused Variable", "Variáveis", 10, uv_detect, uv_refactor, uv_inject),
+    Smell("LF", "Long Function", "Estruturais", 30, lf_detect),
+    Smell("LP", "Long Parameter List", "Estruturais", 20, lp_detect),
+    Smell("DN", "Deep Nesting", "Estruturais", 20, dn_detect),
+    Smell("GM", "Global Mutable State", "Estruturais", 25, gm_detect),
+    Smell("MN", "Magic Number", "Estruturais", 5, mn_detect),
+    Smell("MS", "Magic String", "Estruturais", 5, ms_detect),
+    Smell("SI", "Short Identifier", "Estruturais", 5, si_detect),
+    Smell("CX", "Complex Conditional", "Estruturais", 15, cx_detect),
+    Smell("DUP", "Duplicated Code", "Estruturais", 25, dup_detect),
+]
+BY_CODE = {s.code: s for s in SMELLS}
+
+
+def detect(prog, codes=None):
+    ctx = Context(prog)
+    return [f for s in SMELLS if codes is None or s.code in codes for f in s.detect(ctx)]
+
+
+def refactor(prog, codes=None, max_rounds=10):
+    """Aplica todos os refactorings automáticos com um único `innermost` (as regras
+    ativam-se umas às outras), repetido até ao ponto fixo (o contexto de tipos é
+    recalculado em cada ronda)."""
+    for _ in range(max_rounds):
+        ctx = Context(prog)
+        workers = [tpz(s.refactor(ctx)) for s in SMELLS
+                   if s.refactor and (codes is None or s.code in codes)]
+        new = apply_tp(innermost, first_of(*workers), prog)
+        if new == prog:
+            break
+        prog = new
+    return prog
+
+
+def inject(prog, n, rng=None, codes=None):
+    """Injeta até `n` smells. Em cada passo escolhe um tipo ao acaso (entre os que têm
+    posições candidatas) e uma posição ao acaso com `once_randomTP`.
+    Devolve (programa, lista de códigos injetados)."""
+    rng = rng or random.Random()
+    log = []
+    for _ in range(n):
+        ctx = Context(prog)
+        kinds = [s for s in SMELLS if s.inject and (codes is None or s.code in codes)]
+        rng.shuffle(kinds)
+        for s in kinds:
+            try:
+                prog = once_randomTP(tpz(s.inject(ctx, rng)), to_sdvm_zipper(prog), rng).node()
+            except StrategicError:
+                continue
+            log.append(s.code)
+            break
+        else:
+            break                               # nenhum tipo tem candidatos
+    return prog, log
