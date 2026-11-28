@@ -1,0 +1,212 @@
+"""Testes do projeto. Correr a partir da raiz do repositório:
+
+    python -m unittest discover tests -v
+"""
+
+import random
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from ast_sdvm import *                                     # noqa: E402
+from metrics import analyze, cyclomatic, halstead           # noqa: E402
+from parser_sdvm import program                             # noqa: E402
+from pretty_printer import pretty                           # noqa: E402
+from pyztrategic.strategy import StrategicError             # noqa: E402
+from smells import detect, inject, refactor                 # noqa: E402
+from strategies_ext import (                                # noqa: E402
+    WorkerError, collect, fail, once_randomTP, to_sdvm_zipper, tp, tu,
+)
+
+EXAMPLES = sorted(p for p in (ROOT / "spec" / "examples").iterdir() if p.is_file())
+AUTO = {"RB", "CI", "DC", "IB", "RA", "SA", "UV"}
+
+
+def parse(src):
+    return program.parse(src)
+
+
+def codes(src):
+    return [f.code for f in detect(parse(src))]
+
+
+def refactored(src):
+    return pretty(refactor(parse(src)))
+
+
+def body(src):
+    """Código de `main` depois do refactoring, sem a assinatura (para comparar)."""
+    return " ".join(refactored(src).split())
+
+
+class PrettyPrinter(unittest.TestCase):
+    def test_roundtrip_examples(self):
+        for path in EXAMPLES:
+            with self.subTest(path.name):
+                ast = parse(path.read_text(encoding="utf-8"))
+                self.assertEqual(parse(pretty(ast)), ast)
+
+    def test_dangling_else_gets_braces(self):
+        ast = Program([FuncDef("int", "f", [Param("int", "a")], Block([
+            If(Var("a"), If(Var("a"), Print(IntLit(1)), None), Print(IntLit(2)))]))])
+        text = pretty(ast)
+        self.assertIn("{", text.splitlines()[1])
+        # o else continua a pertencer ao if exterior
+        self.assertEqual(parse(text).decls[0].body.stmts[0].orelse, Print(IntLit(2)))
+
+    def test_minimal_parentheses(self):
+        e = parse("int f() { return (a - (b - c)) * (d + 1) && !(x || y); }").decls[0].body.stmts[0]
+        self.assertEqual(pretty(e), "return (a - (b - c)) * (d + 1) && !(x || y);")
+
+
+class Strategies(unittest.TestCase):
+    def test_zipper_handles_none(self):
+        ast = parse((ROOT / "spec/examples/control_flow").read_text())   # if sem else
+        nodes = list(to_sdvm_zipper(ast).preorder_iter())
+        self.assertGreater(len(nodes), 40)
+
+    def test_worker_bug_is_not_swallowed(self):
+        def buggy(node):
+            if isinstance(node, IntLit):
+                return node.missing_field          # AttributeError: o adhocTP engolia-o
+            fail()
+        with self.assertRaises(WorkerError):
+            collect(tu(buggy), parse("int x = 1;"))
+
+    def test_once_random_is_reproducible(self):
+        ast = parse("int f(int a) { return a + a + a; }")
+        f = tp(lambda n: Neg(n) if isinstance(n, Var) else fail())
+        r1 = once_randomTP(f, to_sdvm_zipper(ast), random.Random(7)).node()
+        r2 = once_randomTP(f, to_sdvm_zipper(ast), random.Random(7)).node()
+        self.assertEqual(r1, r2)
+        self.assertEqual(len(collect(tu(lambda n: [n] if isinstance(n, Neg) else fail()), r1)), 1)
+        with self.assertRaises(StrategicError):
+            once_randomTP(f, to_sdvm_zipper(parse("int x = 1;")), random.Random(0))
+
+
+class SemanticSafety(unittest.TestCase):
+    """Refactorings que NÃO se podem aplicar (mudariam o comportamento em C)."""
+
+    def test_bool_comparison_only_on_bool(self):
+        self.assertIn("x == true", refactored("int main() { int x = 2; if (x == true) print(1); return 0; }"))
+        self.assertIn("if (b)", refactored("int main() { bool b = true; if (b == true) print(1); return 0; }"))
+        self.assertIn("if (!b)", refactored("int main() { bool b = true; if (b == false) print(1); return 0; }"))
+
+    def test_char_plus_zero_is_kept(self):
+        self.assertIn("c + 0", refactored("int main() { char c = 'a'; print(c + 0); return 0; }"))
+        self.assertIn("print(n);", refactored("int main() { int n = 3; print(n + 0); return 0; }"))
+
+    def test_times_zero_keeps_calls(self):
+        src = "int f() { print(1); return 2; } int main() { int n = 1; print(f() * 0); print(n * 0); return 0; }"
+        out = refactored(src)
+        self.assertIn("f() * 0", out)
+        self.assertIn("print(0);", out)
+
+    def test_identical_branches_need_pure_condition(self):
+        self.assertIn("if (f() > 0)", refactored(
+            "int f() { return 1; } int main() { if (f() > 0) print(1); else print(1); return 0; }"))
+        self.assertNotIn("if", body("int main(int a) { if (a > 0) print(1); else print(1); return 0; }"))
+
+    def test_unused_variable_with_call_is_kept(self):
+        out = refactored("int f() { print(1); return 2; } int main() { int u = f(); int v = 3; return 0; }")
+        self.assertIn("int u = f();", out)
+        self.assertNotIn("int v", out)
+
+
+class Smells(unittest.TestCase):
+    def test_automatic_smells(self):
+        cases = {
+            "RB": "int main() { bool b = true; if (!!b) print(1); return 0; }",
+            "CI": "int main(int a, int b) { if (a > 0) { if (b > 0) print(1); } return 0; }",
+            "DC": "int main() { return 0; print(1); }",
+            "IB": "int main(int a) { if (a > 0) print(1); else print(1); return 0; }",
+            "RA": "int main(int a) { return a * 1; }",
+            "SA": "int main() { int a = 1; a = a; return a; }",
+            "UV": "int main() { int a = 1; return 0; }",
+        }
+        for code, src in cases.items():
+            with self.subTest(code):
+                self.assertIn(code, codes(src))
+                self.assertNotIn(code, [f.code for f in detect(refactor(parse(src)))])
+
+    def test_collapsible_if(self):
+        self.assertIn("if (a > 0 && b > 0)",
+                      refactored("int main(int a, int b) { if (a > 0) { if (b > 0) print(1); } return 0; }"))
+        # com else não se pode fundir
+        self.assertIn("if (a > 0) {", refactored(
+            "int main(int a, int b) { if (a > 0) { if (b > 0) print(1); } else print(2); return 0; }"))
+
+    def test_return_boolean_condition(self):
+        out = refactored("bool f(int a) { if (a > 0) { return true; } else { return false; } }")
+        self.assertIn("return a > 0;", out)
+
+    def test_structural_smells(self):
+        cases = {
+            "LP": "int f(int a, int b, int c, int d) { return a; }",
+            "DN": "int f(int a) { if (a) { while (a) { for (;;) { if (a) { break; } } } } return 0; }",
+            "GM": "int g = 0; int f() { g = 1; return g; }",
+            "MN": "int f(int a) { return a * 42; }",
+            "MS": 'int f() { print("x"); print("x"); return 0; }',
+            "SI": "int f(int q) { return q; }",
+            "CX": "int f(int a) { if (a > 1 && a < 9 || a == 20 && a != 3) return 1; return 0; }",
+            "DUP": "int f(int a) { a = 1; print(a); a = 2; print(9); a = 1; print(a); a = 2; return a; }",
+        }
+        for code, src in cases.items():
+            with self.subTest(code):
+                self.assertIn(code, codes(src))
+
+    def test_for_counters_and_named_constants_are_fine(self):
+        found = codes("int main() { int max = 100; for (int i = 0; i < max; i = i + 1) print(i); return 0; }")
+        self.assertNotIn("SI", found)
+        self.assertNotIn("MN", found)
+
+
+class InjectionAndRefactoring(unittest.TestCase):
+    def test_clean_examples_are_unchanged(self):
+        for path in EXAMPLES:
+            with self.subTest(path.name):
+                ast = parse(path.read_text(encoding="utf-8"))
+                self.assertEqual(refactor(ast), ast)
+
+    def test_refactor_undoes_injection(self):
+        """Propriedade: o código injetado é válido e refactor(inject(p)) == p."""
+        for path in EXAMPLES:
+            ast = parse(path.read_text(encoding="utf-8"))
+            for seed in range(3):
+                with self.subTest(path.name, seed=seed):
+                    smelly, log = inject(ast, 6, random.Random(seed))
+                    self.assertTrue(log)
+                    self.assertEqual(parse(pretty(smelly)), smelly)
+                    self.assertGreater(analyze(smelly).td.principal, analyze(ast).td.principal)
+                    self.assertEqual(refactor(smelly), ast)
+
+    def test_injection_is_reproducible(self):
+        ast = parse((ROOT / "spec/examples/prime_check").read_text())
+        self.assertEqual(inject(ast, 5, random.Random(1)), inject(ast, 5, random.Random(1)))
+
+
+class Metrics(unittest.TestCase):
+    def test_cyclomatic_complexity(self):
+        ast = parse((ROOT / "spec/examples/prime_check").read_text())
+        cc = {f.name: cyclomatic(f) for f in ast.decls}
+        self.assertEqual(cc, {"is_prime": 4, "main": 2})      # 1 + if + while + if ; 1 + if
+        self.assertEqual(cyclomatic(parse("int f(int a) { if (a && a || a) return 1; return 0; }").decls[0]), 4)
+
+    def test_halstead(self):
+        h = halstead(parse("int f(int a) { return a + 1; }"))
+        self.assertEqual((h["n1"], h["N1"]), (2, 2))            # return, +
+        self.assertEqual((h["n2"], h["N2"]), (2, 3))            # a (param, uso), 1
+
+    def test_technical_debt(self):
+        td = analyze(parse("int twice(int value) { return value * 1; }")).td
+        self.assertEqual(td.principal, 5)                      # um RA
+        self.assertEqual(td.dev_cost, 3 * 30)                  # 3 linhas pretty-printed
+        self.assertEqual(td.rating, "B")                       # 5/90 = 5.6%
+        self.assertEqual(analyze(parse("int f(int a) { return a * 1; }")).td.principal, 15)  # + 2 SI
+
+
+if __name__ == "__main__":
+    unittest.main()
