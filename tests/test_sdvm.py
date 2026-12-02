@@ -12,17 +12,36 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from ast_sdvm import *                                     # noqa: E402
+from interpreter import (                                   # noqa: E402
+    SDVMRuntimeError, StepLimitExceeded, outcome, run, same_behaviour,
+)
 from metrics import analyze, cyclomatic, halstead           # noqa: E402
 from parser_sdvm import program                             # noqa: E402
 from pretty_printer import pretty                           # noqa: E402
 from pyztrategic.strategy import StrategicError             # noqa: E402
-from smells import detect, inject, refactor                 # noqa: E402
+from smells import detect, inject, refactor, rename_identifier   # noqa: E402
 from strategies_ext import (                                # noqa: E402
     WorkerError, collect, fail, once_randomTP, to_sdvm_zipper, tp, tu,
 )
 
 EXAMPLES = sorted(p for p in (ROOT / "spec" / "examples").iterdir() if p.is_file())
 AUTO = {"RB", "CI", "DC", "IB", "RA", "SA", "UV"}
+
+# Input de cada exemplo que lê do teclado (os outros não precisam) e o output esperado.
+INPUTS = {"even_or_odd": "7", "factorial": "5", "io_and_void": "42", "leap_year": "2024",
+          "prime_check": "13", "reverse_number": "1234"}
+EXPECTED = {
+    "array_maximum": ["12"], "arrays_and_sum": ["30"], "control_flow": ["42"],
+    "even_or_odd": ["odd"], "factorial": ["120"],
+    "fibonacci": ["0", "1", "1", "2", "3", "5", "8", "13"],
+    "greatest_common_divisor": ["6"],
+    "io_and_void": ["Enter a number:", "You entered:", "42"],
+    "leap_year": ["leap year"],
+    "multiplication_table": [str(7 * k) for k in range(1, 11)],
+    "prime_check": ["prime"], "rectangle_area": ["10.0", "13.0"],
+    "reverse_number": ["4321"], "temperature_conversion": ["68.0"],
+    "types_and_casts": ["0.75", "A", "false"],
+}
 
 
 def parse(src):
@@ -206,6 +225,167 @@ class Metrics(unittest.TestCase):
         self.assertEqual(td.dev_cost, 3 * 30)                  # 3 linhas pretty-printed
         self.assertEqual(td.rating, "B")                       # 5/90 = 5.6%
         self.assertEqual(analyze(parse("int f(int a) { return a * 1; }")).td.principal, 15)  # + 2 SI
+
+
+def output(src, stdin=""):
+    return run(parse(src), stdin).output
+
+
+class Interpreter(unittest.TestCase):
+    """O mini-interpretador segue a semântica de C (ver o docstring de interpreter.py)."""
+
+    def test_examples_give_the_expected_output(self):
+        for path in EXAMPLES:
+            with self.subTest(path.name):
+                r = run(parse(path.read_text(encoding="utf-8")), INPUTS.get(path.name, ""))
+                self.assertEqual(r.output, EXPECTED[path.name])
+                self.assertEqual(r.exit_code, 0)
+
+    def test_integer_division_and_modulo_follow_c(self):
+        self.assertEqual(output("int main() { print(-7 / 2); print(-7 % 2); print(7 % -2); print(7 / -2); return 0; }"),
+                         ["-3", "-1", "1", "-3"])
+
+    def test_int_wraps_around_at_32_bits(self):
+        self.assertEqual(output("int main() { int a = 2147483647; print(a + 1); return 0; }"), ["-2147483648"])
+
+    def test_char_and_bool_promote_to_int(self):
+        self.assertEqual(output("int main() { char c = 'a'; print(c); print(c + 0); print(true + true); return 0; }"),
+                         ["a", "97", "2"])
+
+    def test_casts(self):
+        self.assertEqual(output("int main() { print((int) 3.9); print((int) -3.9); print((double) 1 / 2); return 0; }"),
+                         ["3", "-3", "0.5"])
+
+    def test_short_circuit_skips_the_call(self):
+        src = "bool f() { print(1); return true; } int main() { if (false && f()) print(2); if (true || f()) print(3); return 0; }"
+        self.assertEqual(output(src), ["3"])
+
+    def test_scopes_and_shadowing(self):
+        src = "int x = 1; int main() { print(x); { int x = 2; print(x); } print(x); return 0; }"
+        self.assertEqual(output(src), ["1", "2", "1"])
+
+    def test_loops_break_continue_and_arrays(self):
+        src = """int main() { int a[4] = {1, 2}; int s = 0;
+                  for (int i = 0; i < 4; i = i + 1) { if (i == 1) continue; if (i == 3) break; s = s + a[i] + 10; }
+                  print(s); return 0; }"""
+        self.assertEqual(output(src), ["21"])         # i=0: 1+10, i=2: 0+10 (a[2] ficou a 0)
+
+    def test_read_converts_to_the_variable_type(self):
+        self.assertEqual(output("int main() { int n; double d; read(n); read(d); print(n + 1); print(d); return 0; }", "4 2.5"),
+                         ["5", "2.5"])
+
+    def test_runtime_errors(self):
+        for src in ("int main() { print(1 / 0); return 0; }",
+                    "int main() { int a[2]; print(a[2]); return 0; }",
+                    "int main() { int n; read(n); return 0; }"):
+            with self.subTest(src), self.assertRaises(SDVMRuntimeError):
+                run(parse(src))
+
+    def test_step_limit_stops_infinite_loops(self):
+        with self.assertRaises(StepLimitExceeded):
+            run(parse("int main() { while (true) { } return 0; }"), max_steps=1000)
+
+    def test_outcome_compares_errors_too(self):
+        a, b = parse("int main() { print(1 / 0); return 0; }"), parse("int main() { print(2 / 0); return 0; }")
+        self.assertTrue(same_behaviour(a, b))
+        self.assertFalse(same_behaviour(a, parse("int main() { print(1); return 0; }")))
+
+
+class ReadabilityRefactorings(unittest.TestCase):
+    """Rename (SI) e Name the Constant (MN): `refactor(p, readability=True)`."""
+
+    @staticmethod
+    def readable(src):
+        return pretty(refactor(parse(src), readability=True))
+
+    def test_rename_local_and_parameter(self):
+        out = self.readable("int inc(int a) { int x = a + 1; return x; } int main() { print(inc(1)); return 0; }")
+        self.assertIn("int inc(int number)", out)
+        self.assertIn("int number1 = number + 1;", out)
+        self.assertNotIn("SI", codes(out))
+
+    def test_rename_function_updates_the_calls(self):
+        out = self.readable("int f(int value) { return value; } int main() { print(f(1)); return 0; }")
+        self.assertIn("int function(int value)", out)
+        self.assertIn("print(function(1));", out)
+
+    def test_rename_keeps_for_counters(self):
+        out = self.readable("int main() { for (int i = 0; i < 3; i = i + 1) { print(i); } return 0; }")
+        self.assertIn("for (int i = 0;", out)
+
+    def test_rename_does_not_touch_shadowed_names(self):
+        # `x` é global e local ao mesmo tempo: não se sabe a que `x` pertence cada uso, não se mexe
+        src = "int x = 1; int main() { int x = 2; print(x); return 0; }"
+        self.assertEqual(refactor(parse(src), readability=True), parse(src))
+
+    def test_rename_avoids_name_collisions(self):
+        out = self.readable("int number = 5; int f(int a) { return a + number; } int main() { print(f(1)); return 0; }")
+        self.assertIn("int function(int number1)", out)
+        self.assertIn("return number1 + number;", out)
+
+    def test_rename_identifier_by_hand(self):
+        ast = parse("int total = 0; int main() { total = total + 1; print(total); return 0; }")
+        out = pretty(rename_identifier(ast, "total", "sum"))
+        self.assertNotIn("total", out)
+        self.assertIn("sum = sum + 1;", out)
+
+    def test_name_the_constant(self):
+        out = self.readable("int f(int n) { return n * 100 + 100 + 7; }")
+        self.assertIn("int CONST_100 = 100;", out)
+        self.assertIn("int CONST_7 = 7;", out)
+        self.assertEqual(out.count("int CONST_100"), 1)          # um valor, uma constante
+        self.assertIn("return number * CONST_100 + CONST_100 + CONST_7;", out)
+
+    def test_name_the_constant_double_and_declarations_are_left_alone(self):
+        out = self.readable("double area(double r) { double pi = 3.14; return pi * r * 2.5; }")
+        self.assertIn("double CONST_2_5 = 2.5;", out)
+        self.assertIn("double pi = 3.14;", out)                  # já tem nome: não é smell
+        self.assertNotIn("CONST_3_14", out)
+
+    def test_magic_strings_cannot_be_named(self):
+        # a linguagem não tem tipo string: MS continua a ser só um diagnóstico
+        src = 'int main() { print("x"); print("x"); return 0; }'
+        self.assertEqual(refactor(parse(src), readability=True), parse(src))
+
+    def test_not_part_of_the_default_refactoring(self):
+        src = "int f(int a) { return a * 42; }"
+        self.assertEqual(refactor(parse(src)), parse(src))
+
+    def test_examples_lose_their_si_and_mn(self):
+        for path in EXAMPLES:
+            with self.subTest(path.name):
+                new = refactor(parse(path.read_text(encoding="utf-8")), readability=True)
+                self.assertEqual(parse(pretty(new)), new)
+                self.assertFalse({f.code for f in detect(new)} & {"SI", "MN"})
+                self.assertEqual(refactor(new, readability=True), new)       # idempotente
+
+
+class PreservesBehaviour(unittest.TestCase):
+    """A validação mais forte: o programa faz o mesmo antes e depois de cada transformação."""
+
+    def test_refactoring_keeps_the_output(self):
+        for path in EXAMPLES:
+            ast, stdin = parse(path.read_text(encoding="utf-8")), INPUTS.get(path.name, "")
+            for seed in range(4):
+                with self.subTest(path.name, seed=seed):
+                    smelly, _ = inject(ast, 6, random.Random(seed))
+                    expected = outcome(ast, stdin)
+                    self.assertEqual(expected[0], "ok")
+                    self.assertEqual(outcome(smelly, stdin), expected)                       # injeção
+                    self.assertEqual(outcome(refactor(smelly), stdin), expected)             # limpeza
+                    self.assertEqual(outcome(refactor(smelly, readability=True), stdin), expected)
+
+    def test_unsafe_rewrites_are_really_not_applied(self):
+        # cada programa mudaria de comportamento se o refactoring ingénuo fosse aplicado
+        for src in (
+            "int main() { int x = 2; if (x == true) print(1); else print(0); return 0; }",
+            "int main() { char c = 'a'; print(c + 0); return 0; }",
+            "int f() { print(1); return 2; } int main() { print(f() * 0); return 0; }",
+            "int f() { print(1); return 1; } int main() { if (f() > 0) print(2); else print(2); return 0; }",
+        ):
+            with self.subTest(src):
+                ast = parse(src)
+                self.assertTrue(same_behaviour(ast, refactor(ast, readability=True)))
 
 
 if __name__ == "__main__":

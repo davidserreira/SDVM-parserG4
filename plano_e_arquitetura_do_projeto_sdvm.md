@@ -13,11 +13,12 @@ Já existe um **primeiro esboço** que implementa o plano. Os módulos estão em
 | :--- | :--- | :--- |
 | Parser + AST | `parser_sdvm.py`, `ast_sdvm.py` | feito (15/15 exemplos) |
 | Catálogo de smells e refactorings | `smells.py` (`SMELLS`), §3 | 16 smells |
-| Refactoring / eliminação de smells | `smells.refactor` (`innermost`) | 7 smells automáticos |
+| Refactoring / eliminação de smells | `smells.refactor` (`innermost`) | 7 smells automáticos + 2 de legibilidade (SI: Rename, MN: Name the Constant), ver §3.3 |
 | Injeção aleatória de smells (`once_randomTP`) | `strategies_ext.once_randomTP`, `smells.inject` | 7 smells injetáveis |
 | Cálculo de Technical Debt | `metrics.technical_debt`, §4 | feito |
 | Métricas (LOC, ifs, CC, nº de smells, TD, ...) | `metrics.py`, §5 | feito, com Halstead |
-| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 22 testes |
+| Mini-interpretador SDVM (validar que o refactoring não muda o comportamento) | `interpreter.py`, §7 | feito (`--run`, `--verify`) |
+| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 47 testes |
 
 ## 1. O `pyztrategic` aplicado à nossa AST (verificado com testes)
 
@@ -47,6 +48,7 @@ Convenções:
 | `analysis.py` | `Context`: globais, funções, **tipos** das expressões, `is_pure` (sem chamadas), nomes novos |
 | `smells.py` | Catálogo (`SMELLS`) com `detect` (TU), `refactor` (TP) e `inject` (TP aleatória). Funções `detect(p)`, `refactor(p)` e `inject(p, n, rng)` |
 | `metrics.py` | Métricas, Halstead, TD e o relatório em texto |
+| `interpreter.py` | Mini-interpretador: executa um programa SDVM com a semântica de C. Serve para comparar o que o original, o injetado e o refatorado imprimem |
 | `main.py` | CLI (ver abaixo) |
 
 O worker recebe só o nó (`tp`/`tu`) ou o nó e o zipper (`tpz`/`tuz`). O zipper dá acesso ao contexto: a função que contém o nó, o pai, os antepassados. Os smells que dependem de contexto usam a versão com zipper (Unused Variable, Global Mutable State, contadores do `for`, profundidade de aninhamento, tipos).
@@ -58,6 +60,9 @@ python main.py --analyze  <ficheiro> ...          # métricas + smells + TD
 python main.py --refactor <ficheiro>              # código limpo + TD antes/depois
 python main.py --inject 5 --seed 3 <ficheiro>     # código com 5 smells (reprodutível)
 python main.py --compare --inject 6 --seed 3 <ficheiro>   # original / injetado / refatorado
+python main.py --run <ficheiro> --stdin "5"       # executa o programa (input = palavras separadas por espaços)
+python main.py --verify --inject 6 --seed 3 --readability <ficheiro>   # as versões imprimem o mesmo?
+python main.py --refactor --readability <ficheiro> # inclui Rename (SI) e Name the Constant (MN)
 python -m unittest discover tests -v              # a partir da raiz do repositório
 ```
 
@@ -89,13 +94,28 @@ Os limiares vêm dos slides de CodeSmells 17–25 (smells em código não-OO). E
 | LP | Long Parameter List | ≥ 4 parâmetros | Introduce Parameter Object (não há structs: só reportar) | 20 |
 | DN | Deep Nesting | profundidade de if/while/for > 3 (`else if` não conta como mais um nível) | Extract Function / guard clauses | 20 |
 | GM | Global Mutable State | função escreve numa global (atribuição ou `read`) | Replace Global with Parameter | 25 |
-| MN | Magic Number | literal fora de {0, 1}; não conta o valor que inicializa uma declaração (`int max = 100;` já lhe dá nome) | Name the Constant (cuidado: sem `const`, introduz uma global, logo GM) | 5 |
-| MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant | 5 |
-| SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica, automatizável) | 5 |
+| MN | Magic Number | literal fora de {0, 1}; não conta o valor que inicializa uma declaração (`int max = 100;` já lhe dá nome) | Name the Constant — **implementado, ver §3.3** | 5 |
+| MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant — **impossível**: a linguagem não tem tipo `string`, ver §3.3 | 5 |
+| SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica) — **implementado, ver §3.3** | 5 |
 | CX | Complex Conditional | **novo** (CodeSmells, slide 16): ≥ 3 operadores `&&`/`\|\|` numa condição | Decompose Conditional | 15 |
 | DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios | Extract Function | 25 |
 
 Não se aplicam ao SDVM: Feature Envy e Switch Statements, porque não há módulos nem `switch`. Comments e Long Lines precisariam do texto original, porque a AST perde os comentários.
+
+### 3.3 Refactorings de legibilidade: Rename (SI) e Name the Constant (MN)
+
+Implementados em `smells.py` (`si_refactor`, `mn_refactor`). Ao contrário dos 7 automáticos, **não fazem parte do `refactor()` por omissão** (`opt_in=True`): mudam o texto do programa de forma mais subjetiva (nomes e constantes) e, por isso, não desfazem as injeções (a propriedade `refactor(inject(p)) == p` continua a valer só para os 7). Pedem-se com `refactor(p, readability=True)`, `refactor(p, codes={"SI"})` ou, na linha de comandos, `--refactor --readability`.
+
+| Refactoring | O que faz | Quando **não** se aplica (cautela) |
+| :--- | :--- | :--- |
+| **Rename** (SI) | `int f(int a) { int x = a + 1; ... }` → `int function(int number) { int number1 = number + 1; ... }`. Renomeia a declaração e todos os usos (`Var`, `Assign`, `IndexAssign`, `Read`, chamadas). O nome novo vem do tipo (`number`, `decimal`, `letter`, `flag`, `values`, `function`) e é sempre um nome que ainda não existe no programa | Contadores do `for` (como na deteção). Local/parâmetro: se o nome é declarado mais de uma vez na função, ou é também global ou função (shadowing). Global/função: se alguma função declara um local ou parâmetro com esse nome |
+| **Name the Constant** (MN) | `n * 100` → `n * CONST_100`, com `int CONST_100 = 100;` no topo do programa. Um valor, uma constante (também para `double`: `CONST_2_5`) | Valores que já inicializam uma declaração (`int max = 100;`) e 0 e 1 |
+
+Limitações, para dizer no relatório:
+- Os nomes são **mecânicos**: a ferramenta não sabe o que `100` significa. Num projeto a sério, o programador troca `CONST_100` por `MAX_ITEMS`, o que se faz com `rename_identifier(prog, "CONST_100", "MAX_ITEMS")`.
+- **Magic String (MS) não tem refactoring**: o Name the Constant precisaria de uma variável de texto e a linguagem não tem tipo `string` (os tipos são `int`, `double`, `char` e `bool`). Fica só como diagnóstico.
+- As constantes são variáveis globais, porque a linguagem não tem `const`. Como só são lidas, não criam Global Mutable State (GM).
+- Os testes confirmam com o interpretador que o programa imprime o mesmo antes e depois (§7).
 
 ## 4. Technical Debt
 
@@ -141,15 +161,48 @@ Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
 - **salvaguardas de semântica**: `x == true` com `x` int, `c + 0` com `c` char, `f() * 0` e `if (f() > 0) A else A` não são transformados;
 - cada smell é detetado e, se for automático, eliminado;
 - **propriedade principal**: para cada exemplo e cada seed, o código injetado é válido, tem mais TD que o original e `refactor(inject(p)) == p`. Também verificado à parte com 300 casos (15 exemplos × 20 seeds × 8 injeções), sem falhas;
-- CC (`is_prime` = 4, `main` = 2), Halstead e TD em casos calculados à mão.
+- CC (`is_prime` = 4, `main` = 2), Halstead e TD em casos calculados à mão;
+- **interpretador** (`Interpreter`): o output esperado dos 15 exemplos e a semântica de C (`-7/2 == -3`, `-7%2 == -1`, overflow de 32 bits, `char`/`bool` como `int`, curto-circuito, âmbitos, erros de execução, limite de passos);
+- **o programa faz o mesmo** (`PreservesBehaviour`): para cada exemplo e cada seed, o original, o injetado, o refatorado e o refatorado com legibilidade imprimem exatamente o mesmo. Verificado também à parte com 900 casos (15 exemplos × 20 seeds × 3 versões, 8 injeções), sem falhas. Os programas "perigosos" (`x == true` com `x` int, `c + 0` com `c` char, `f() * 0`, `if (f() > 0) A else A`) confirmam que as salvaguardas existem por boas razões;
+- Rename e Name the Constant (`ReadabilityRefactorings`): casos de aplicação, de não aplicação (shadowing, colisão de nomes) e idempotência nos 15 exemplos.
+
+### 7.1 Escolhas do interpretador (a spec não as define) 🗳️
+
+| Assunto | Escolha | Porquê |
+| :--- | :--- | :--- |
+| Overflow de `int` | dá a volta nos 32 bits | em C é comportamento indefinido; assim é determinístico |
+| Variável sem valor inicial | começa a 0 | em C seria lixo; assim é determinístico |
+| `print` | `int` em decimal, `double` como `repr` do Python (`10.0`, `0.75`), `char` como carácter, `bool` como `true`/`false` | a spec não diz o formato; só precisa de ser igual nas versões que se comparam |
+| `read` | lê a próxima palavra do input e converte para o tipo da variável | idem |
+| `char` | 8 bits, promovido a `int` nas contas | semântica de C |
+| Programa que não acaba | erro `StepLimitExceeded` ao fim de 1 000 000 passos | para os testes não bloquearem |
+
+Limitação: o interpretador não verifica tipos (não é um compilador). Um programa mal tipado pode correr mesmo que o C o rejeitasse.
 
 ## 8. Próximos passos
 
 1. 🗳️ Rever os limiares e os custos de TD em grupo e justificá-los no relatório.
-2. **Mini-interpretador SDVM** para comparar o output do original, do injetado e do refatorado. É a validação mais forte de que o refactoring preserva a semântica.
-3. Refactorings dos smells estruturais: **Rename** (SI) e **Name the Constant** (MN/MS) são automatizáveis com estratégias.
+2. ~~**Mini-interpretador SDVM**~~ **feito** (`interpreter.py`, §7). Falta usá-lo nas experiências do relatório.
+3. ~~Refactorings **Rename** (SI) e **Name the Constant** (MN)~~ **feitos** (§3.3). MS é impossível (sem tipo `string`). Faltam os outros refactorings estruturais da teoria: Extract Function (LF, DUP), Decompose Conditional (CX), Replace Global with Parameter (GM).
 4. Constant folding com a semântica de C (`-7/2 == -3`, `%` com o sinal do dividendo, nunca dobrar divisões por zero).
 5. Ambiente de tipos com âmbito por bloco (hoje é por função e conservador).
 6. Linhas nos findings: o parser não guarda posições. Com o parsy dá para usar `.mark()`.
 7. Experiências para o relatório: TD ao longo de N injeções e do refactoring (monitorização, TechnicalDebt slides 14–15), e comparação com o SonarQube sobre os mesmos programas.
 8. Afinar a injeção: a CI só tem candidatos quando já existe um `&&` sem `else`, por isso é rara nos exemplos.
+
+## 9. Registo de alterações
+
+Para o grupo saber o que mudou em cada contribuição. Mais recente primeiro.
+
+### 2026-12-02 (branch `alex/interpretador-e-refactorings`)
+
+| Ficheiro | Alteração |
+| :--- | :--- |
+| `src/interpreter.py` | **novo**: mini-interpretador SDVM (`run`, `outcome`, `same_behaviour`). Semântica e escolhas em §7.1 |
+| `src/smells.py` | **novo** `si_refactor` (Rename), `rename_identifier`, `mn_refactor` (Name the Constant); campo `opt_in` em `Smell`; `refactor()` ganhou o parâmetro `readability` (por omissão `False`, por isso o comportamento anterior não muda); `is_magic_number` extraído de `mn_detect` |
+| `src/main.py` | novas opções `--run`, `--stdin`, `--verify` e `--readability` |
+| `tests/test_sdvm.py` | de 22 para 47 testes: `Interpreter`, `ReadabilityRefactorings`, `PreservesBehaviour` |
+| `plano_e_arquitetura_do_projeto_sdvm.md` | tabelas §0, §2, §3.2, nova §3.3, §7, §7.1, §8 e esta secção |
+| `README.md` | secção "Como usar" |
+
+Nada do que existia foi removido: os 22 testes anteriores passam sem alterações.

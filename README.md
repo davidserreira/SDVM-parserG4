@@ -19,6 +19,27 @@ SDVM-parserG4/
 └── tests/                ← testes
 ```
 
+## Como usar
+
+Requer **Python 3.12 ou superior** e a biblioteca `parsy` (`pip install parsy`). A `pyztrategic` já vem em `src/`.
+Os comandos correm-se a partir de `src/` (os testes, a partir da raiz).
+
+```bash
+cd src
+python main.py --analyze  ../spec/examples/prime_check      # métricas, smells e Technical Debt
+python main.py --refactor ../spec/examples/prime_check      # elimina os smells automáticos
+python main.py --refactor --readability <ficheiro>          # + Rename (SI) e Name the Constant (MN)
+python main.py --inject 5 --seed 3 <ficheiro>               # injeta 5 smells ao acaso (reprodutível)
+python main.py --run ../spec/examples/factorial --stdin 5   # executa o programa (mini-interpretador)
+python main.py --verify --inject 6 --seed 3 --readability --stdin 5 ../spec/examples/factorial
+                                                            # original / injetado / refatorado imprimem o mesmo?
+cd ..
+python -m unittest discover tests -v                        # 47 testes
+```
+
+O desenho de cada módulo, o catálogo de smells, o cálculo do Technical Debt, as escolhas do interpretador e o
+**registo das alterações** estão em [`plano_e_arquitetura_do_projeto_sdvm.md`](plano_e_arquitetura_do_projeto_sdvm.md).
+
 ## Setup (primeira vez)
 
 ```bash
