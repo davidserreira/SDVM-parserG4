@@ -211,9 +211,11 @@ def _self_assign(s):
 
 def sa_detect(ctx):
     def finder(node, z):
-        if not isinstance(node, Block):
-            fail()
-        return [Finding("SA", ctx.function_at(z), short(s)) for s in node.stmts if _self_assign(s)]
+        if isinstance(node, Block):
+            return [Finding("SA", ctx.function_at(z), short(s)) for s in node.stmts if _self_assign(s)]
+        if _self_assign(node) and stmt_position(z) and not isinstance(parent(z), Block):
+            return [Finding("SA", ctx.function_at(z), short(node))]
+        fail()
     return collect(tuz(finder), ctx.program)
 
 
@@ -221,6 +223,8 @@ def sa_refactor(ctx):
     def remove_self_assignment(node, z):
         if isinstance(node, Block) and any(_self_assign(s) for s in node.stmts):
             return Block([s for s in node.stmts if not _self_assign(s)])
+        if _self_assign(node) and stmt_position(z) and not isinstance(parent(z), Block):
+            return Block([])
         fail()
     return remove_self_assignment
 
@@ -240,16 +244,23 @@ def sa_inject(ctx, rng):
 
 # --- DC: Dead Code --------------------------------------------------------------------
 
+def _dead_stmt(s):
+    """Descrição de uma instrução isolada com condição constante."""
+    match s:
+        case If(BoolLit(b), _, _):
+            return f"if ({'true' if b else 'false'})"
+        case While(BoolLit(False), _):
+            return "while (false)"
+    return None
+
+
 def _dead_in_block(stmts):
     """Descrição do código morto num bloco: if/while com condição constante e
     instruções depois de return/break/continue."""
     found = []
     for i, s in enumerate(stmts):
-        match s:
-            case If(BoolLit(b), _, _):
-                found.append(f"if ({'true' if b else 'false'})")
-            case While(BoolLit(False), _):
-                found.append("while (false)")
+        if (d := _dead_stmt(s)) is not None:
+            found.append(d)
         if isinstance(s, JUMPS) and i < len(stmts) - 1:
             found.append(f"{len(stmts) - i - 1} instrução(ões) depois de {short(s)}")
             break
@@ -258,31 +269,41 @@ def _dead_in_block(stmts):
 
 def dc_detect(ctx):
     def finder(node, z):
-        if not isinstance(node, Block):
-            fail()
-        return [Finding("DC", ctx.function_at(z), d) for d in _dead_in_block(node.stmts)]
+        if isinstance(node, Block):
+            return [Finding("DC", ctx.function_at(z), d) for d in _dead_in_block(node.stmts)]
+        if not isinstance(parent(z), Block) and (d := _dead_stmt(node)) is not None:
+            return [Finding("DC", ctx.function_at(z), d)]
+        fail()
     return collect(tuz(finder), ctx.program)
 
 
 def dc_refactor(ctx):
     def remove_dead_code(node, z):
-        if not isinstance(node, Block) or not _dead_in_block(node.stmts):
-            fail()
-        new = []
-        for s in node.stmts:
-            match s:
+        if isinstance(node, Block) and _dead_in_block(node.stmts):
+            new = []
+            for s in node.stmts:
+                match s:
+                    case If(BoolLit(True), then, _):
+                        new.append(then)
+                    case If(BoolLit(False), _, orelse):
+                        if orelse is not None:
+                            new.append(orelse)
+                    case While(BoolLit(False), _):
+                        pass
+                    case _:
+                        new.append(s)
+                if isinstance(s, JUMPS):
+                    break                           # o resto do bloco é inalcançável
+            return Block(new)
+        if not isinstance(parent(z), Block):
+            match node:
                 case If(BoolLit(True), then, _):
-                    new.append(then)
+                    return then
                 case If(BoolLit(False), _, orelse):
-                    if orelse is not None:
-                        new.append(orelse)
+                    return orelse if orelse is not None else Block([])
                 case While(BoolLit(False), _):
-                    pass
-                case _:
-                    new.append(s)
-            if isinstance(s, JUMPS):
-                break                           # o resto do bloco é inalcançável
-        return Block(new)
+                    return Block([])
+        fail()
     return remove_dead_code
 
 
@@ -306,6 +327,15 @@ def dc_inject(ctx, rng):
 # --- IB: Identical Branches -----------------------------------------------------------
 
 def _unwrap(s):
+    """Desembrulha `{ s }` para comparar ramos com e sem chavetas (nunca declarações,
+    porque retirar as chavetas alteraria o âmbito da variável)."""
+    match s:
+        case Block([inner]) if not isinstance(inner, (VarDecl, ArrayDecl)):
+            return inner
+    return s
+
+
+def _unwrap_dangling(s):
     """`{ s }` em que as chavetas só existem para evitar o dangling else (ver ib_inject)."""
     match s:
         case Block([inner]) if dangles(inner):
@@ -316,8 +346,11 @@ def _unwrap(s):
 def ib_refactor(ctx):
     def merge_identical_branches(node, z):
         match node:
-            case If(c, a, b) if b is not None and _unwrap(a) == _unwrap(b) and is_pure(c):
-                return _unwrap(a)
+            case If(c, a, b) if b is not None and is_pure(c):
+                if a == b:
+                    return _unwrap_dangling(a)
+                if _unwrap(a) == _unwrap(b):
+                    return _unwrap(a)
         fail()
     return merge_identical_branches
 
@@ -488,11 +521,21 @@ def gm_detect(ctx):
     return out
 
 
+def _in_decl_init(z):
+    """True se `z` é o valor (eventualmente com sinal `+`/`-`) que inicializa uma declaração."""
+    for u in ancestors(z):
+        n = u.node()
+        if isinstance(n, (list, Pos, Neg)):
+            continue
+        return isinstance(n, (VarDecl, ArrayDecl))
+    return False
+
+
 def is_magic_number(node, z):
     """Literal numérico fora de {0, 1} que não está a ser usado para dar nome a um valor
-    (`int max = 100;` já dá nome ao valor)."""
+    (`int max = 100;` ou `int min = -100;` já dá nome ao valor)."""
     return (isinstance(node, (IntLit, FloatLit)) and node.value not in MAGIC_NUMBER_ALLOWED
-            and not isinstance(parent(z), (VarDecl, ArrayDecl)))
+            and not _in_decl_init(z))
 
 
 def mn_detect(ctx):
@@ -669,20 +712,40 @@ def cx_detect(ctx):
 
 
 def dup_detect(ctx):
+    k = DUPLICATE_WINDOW
+
     def windows(node, z):
         if not isinstance(node, Block):
             fail()
-        k = DUPLICATE_WINDOW
-        return [(pretty(Block(node.stmts[i:i + k])), ctx.function_at(z))
+        bid = id(node)
+        fn = ctx.function_at(z)
+        return [(pretty(Block(node.stmts[i:i + k])), fn, bid, i)
                 for i in range(len(node.stmts) - k + 1)]
+
     seen = collect(tuz(windows), ctx.program)
-    count = Counter(key for key, _ in seen)
-    reported, out = set(), []
-    for key, fn in seen:
-        if count[key] >= 2 and key not in reported:
-            reported.add(key)
-            first = key.strip().splitlines()[1].strip()
-            out.append(Finding("DUP", fn, f"{count[key]} ocorrências de {DUPLICATE_WINDOW} instruções a começar em `{first}`"))
+    occurrences = {}
+    for key, fn, bid, i in seen:
+        occurrences.setdefault(key, []).append((fn, bid, i))
+
+    covered, out = set(), []
+    for key, occs in occurrences.items():
+        if len(occs) < 2:
+            continue
+        # ignora ocorrências que se sobrepõem entre si ou a uma duplicação já reportada
+        fresh, local_covered = [], set()
+        for fn, bid, i in occs:
+            span = {(bid, j) for j in range(i, i + k)}
+            if not (span & covered) and not (span & local_covered):
+                fresh.append((fn, bid, i))
+                local_covered |= span
+        if len(fresh) < 2:
+            continue
+        covered |= local_covered
+        first = key.strip().splitlines()[1].strip()
+        out.append(Finding(
+            "DUP", fresh[0][0],
+            f"{len(fresh)} ocorrências de {k} instruções a começar em `{first}`"
+        ))
     return out
 
 

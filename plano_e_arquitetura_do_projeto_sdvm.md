@@ -18,7 +18,7 @@ Já existe um **primeiro esboço** que implementa o plano. Os módulos estão em
 | Cálculo de Technical Debt | `metrics.technical_debt`, §4 | feito |
 | Métricas (LOC, ifs, CC, nº de smells, TD, ...) | `metrics.py`, §5 | feito, com Halstead |
 | Mini-interpretador SDVM (validar que o refactoring não muda o comportamento) | `interpreter.py`, §7 | feito (`--run`, `--verify`) |
-| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 47 testes |
+| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 58 testes |
 
 ## 1. O `pyztrategic` aplicado à nossa AST (verificado com testes)
 
@@ -59,7 +59,8 @@ python main.py --pretty   <ficheiro>
 python main.py --analyze  <ficheiro> ...          # métricas + smells + TD
 python main.py --refactor <ficheiro>              # código limpo + TD antes/depois
 python main.py --inject 5 --seed 3 <ficheiro>     # código com 5 smells (reprodutível)
-python main.py --compare --inject 6 --seed 3 <ficheiro>   # original / injetado / refatorado
+python main.py --compare --inject 6 --seed 3 [--readability] <ficheiro>
+                                                  # original / injetado / refatorado
 python main.py --run <ficheiro> --stdin "5"       # executa o programa (input = palavras separadas por espaços)
 python main.py --verify --inject 6 --seed 3 --readability <ficheiro>   # as versões imprimem o mesmo?
 python main.py --refactor --readability <ficheiro> # inclui Rename (SI) e Name the Constant (MN)
@@ -78,10 +79,10 @@ python -m unittest discover tests -v              # a partir da raiz do reposit�
 | :--- | :--- | :--- | :--- | :---: |
 | RB | **Redundant Boolean** (hlint, Stinky "redundant boolean check") | `e == true`, `e != false`, `!!e`, `e && true`, `e \|\| false` → `e`; `e == false` → `!e`; `if (c) return true; else return false;` → `return c;`. **Só se `e`/`c` for `bool`** (em C, `2 == true` é falso) | `e` bool → `e == true` ou `!!e` | 5 |
 | CI | **Collapsible Nested If** (AutoRefactor CollapseIfStatements) | `if (a) { if (b) s }` → `if (a && b) s`. **Só sem `else`** em nenhum dos dois; o printer põe parênteses quando há `\|\|` | `if (a && b) s` → `if (a) { if (b) s }` | 10 |
-| DC | **Dead Code** (ProgramRefactoring, slide 10; AutoRefactor `if(false)`) | remove instruções depois de `return`/`break`/`continue` num bloco; `if (true) A else B` → `A`; `if (false) A else B` → `B`; remove `while (false)` | cópia de uma instrução dentro de `if (false) { }` ou depois do `return` final | 10 |
-| IB | **Identical Branches** (AutoRefactor CommonCodeInIfElse) | `if (c) A else A` → `A`. **Só se `c` não tiver chamadas** | `s` → `if (p > 0) s else s`, com `p` um parâmetro int. Nunca envolve declarações (mudaria o âmbito) e não usa `if (true)` (seria também DC) | 10 |
+| DC | **Dead Code** (ProgramRefactoring, slide 10; AutoRefactor `if(false)`) | remove instruções depois de `return`/`break`/`continue` num bloco; `if (true) A else B` → `A`; `if (false) A else B` → `B`; remove `while (false)` (dentro ou fora de blocos) | cópia de uma instrução dentro de `if (false) { }` ou depois do `return` final | 10 |
+| IB | **Identical Branches** (AutoRefactor CommonCodeInIfElse) | `if (c) A else A` (mesmo com chavetas assimétricas `{ A } else A`) → `A`. **Só se `c` não tiver chamadas** | `s` → `if (p > 0) s else s`, com `p` um parâmetro int. Nunca envolve declarações (mudaria o âmbito) e não usa `if (true)` (seria também DC) | 10 |
 | RA | **Redundant Arithmetic** (Let.hs / ficha de estratégias: `x+0`, `x*1`) | `e + 0`, `e - 0`, `e * 1`, `e / 1` → `e`. **Só se `e` for int/double** (`c + 0` com `c` char imprime 97). `e * 0` → `0` **só com `e` int e sem chamadas** | `e` → `e + 0` ou `e * 1` | 5 |
-| SA | **Self-Assignment** (variante de dead code; regra comum no SonarQube) | remove `x = x;` | `x = x;` depois de uma atribuição a `x` | 5 |
+| SA | **Self-Assignment** (variante de dead code; regra comum no SonarQube) | remove `x = x;` (dentro ou fora de blocos) | `x = x;` depois de uma atribuição a `x` | 5 |
 | UV | **Unused Variable** (variante de dead code) | remove a declaração local nunca lida, **se nunca for escrita e o inicializador não tiver chamadas**; nos outros casos só a reporta. Conservador com shadowing | `int tempN = 0;` no início de uma função (nome novo; os identificadores não podem começar por `_`) | 10 |
 
 ### 3.2 Estruturais (deteção, entram no diagnóstico e no TD)
@@ -94,11 +95,11 @@ Os limiares vêm dos slides de CodeSmells 17–25 (smells em código não-OO). E
 | LP | Long Parameter List | ≥ 4 parâmetros | Introduce Parameter Object (não há structs: só reportar) | 20 |
 | DN | Deep Nesting | profundidade de if/while/for > 3 (`else if` não conta como mais um nível) | Extract Function / guard clauses | 20 |
 | GM | Global Mutable State | função escreve numa global (atribuição ou `read`) | Replace Global with Parameter | 25 |
-| MN | Magic Number | literal fora de {0, 1}; não conta o valor que inicializa uma declaração (`int max = 100;` já lhe dá nome) | Name the Constant — **implementado, ver §3.3** | 5 |
+| MN | Magic Number | literal fora de {0, 1}; não conta o valor (positivo ou negativo) que inicializa uma declaração (`int max = 100;`, `int min = -100;`) | Name the Constant — **implementado, ver §3.3** | 5 |
 | MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant — **impossível**: a linguagem não tem tipo `string`, ver §3.3 | 5 |
 | SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica) — **implementado, ver §3.3** | 5 |
 | CX | Complex Conditional | **novo** (CodeSmells, slide 16): ≥ 3 operadores `&&`/`\|\|` numa condição | Decompose Conditional | 15 |
-| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios | Extract Function | 25 |
+| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios (sem dupla contagem de janelas sobrepostas) | Extract Function | 25 |
 
 Não se aplicam ao SDVM: Feature Envy e Switch Statements, porque não há módulos nem `switch`. Comments e Long Lines precisariam do texto original, porque a AST perde os comentários.
 
@@ -109,7 +110,7 @@ Implementados em `smells.py` (`si_refactor`, `mn_refactor`). Ao contrário dos 7
 | Refactoring | O que faz | Quando **não** se aplica (cautela) |
 | :--- | :--- | :--- |
 | **Rename** (SI) | `int f(int a) { int x = a + 1; ... }` → `int function(int number) { int number1 = number + 1; ... }`. Renomeia a declaração e todos os usos (`Var`, `Assign`, `IndexAssign`, `Read`, chamadas). O nome novo vem do tipo (`number`, `decimal`, `letter`, `flag`, `values`, `function`) e é sempre um nome que ainda não existe no programa | Contadores do `for` (como na deteção). Local/parâmetro: se o nome é declarado mais de uma vez na função, ou é também global ou função (shadowing). Global/função: se alguma função declara um local ou parâmetro com esse nome |
-| **Name the Constant** (MN) | `n * 100` → `n * CONST_100`, com `int CONST_100 = 100;` no topo do programa. Um valor, uma constante (também para `double`: `CONST_2_5`) | Valores que já inicializam uma declaração (`int max = 100;`) e 0 e 1 |
+| **Name the Constant** (MN) | `n * 100` → `n * CONST_100`, com `int CONST_100 = 100;` no topo do programa. Um valor, uma constante (também para `double`: `CONST_2_5`) | Valores (positivos ou negativos) que já inicializam uma declaração (`int max = 100;`, `int min = -100;`) e 0 e 1 |
 
 Limitações, para dizer no relatório:
 - Os nomes são **mecânicos**: a ferramenta não sabe o que `100` significa. Num projeto a sério, o programador troca `CONST_100` por `MAX_ITEMS`, o que se faz com `rename_identifier(prog, "CONST_100", "MAX_ITEMS")`.
@@ -140,7 +141,7 @@ Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
 | Contagens | funções, globais, parâmetros, ifs, ciclos (while + for), returns |
 | **CC (McCabe)** | `CC = 1 + nº de if/while/for + nº de &&/\|\|` por função. Equivale a `E − N + 2P` no grafo de controlo; conta o curto-circuito, como o SonarQube 🗳️ |
 | Aninhamento | profundidade máxima de if/while/for |
-| **Halstead** | operadores = símbolos de operação, `=`, `[]`, chamadas `f()`, casts e palavras-chave das instruções; operandos = identificadores e literais. `V = N log₂ n`, `D = (n1/2)·(N2/n2)`, `E = D·V` |
+| **Halstead** | operadores = símbolos de operação, `=`, `[]` (em leitura e escrita `IndexAssign`), chamadas `f()`, casts e palavras-chave das instruções; operandos = identificadores e literais (distinguindo `CharLit` de `StringLit`). `V = N log₂ n`, `D = (n1/2)·(N2/n2)`, `E = D·V` |
 | Smells e TD | contagem por tipo; §4 |
 
 ## 6. Estratégias usadas em cada tarefa
@@ -154,17 +155,18 @@ Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
 
 ## 7. Validação
 
-`tests/test_sdvm.py` (unittest, cerca de 6 s, sem dependências extra):
+`tests/test_sdvm.py` (unittest, 58 testes, sem dependências extra):
 
 - `parse(pretty(p)) == p` para todos os exemplos, mais o dangling else e os parênteses;
 - os bugs nos workers não são engolidos; o `once_randomTP` é reprodutível;
 - **salvaguardas de semântica**: `x == true` com `x` int, `c + 0` com `c` char, `f() * 0` e `if (f() > 0) A else A` não são transformados;
-- cada smell é detetado e, se for automático, eliminado;
+- cada smell é detetado (incluindo `DC`/`SA` fora de blocos, `IB` com chavetas assimétricas, `LF`, `DUP` sem sobreposição de janelas e `MN` com literais negativos) e, se for automático, eliminado;
 - **propriedade principal**: para cada exemplo e cada seed, o código injetado é válido, tem mais TD que o original e `refactor(inject(p)) == p`. Também verificado à parte com 300 casos (15 exemplos × 20 seeds × 8 injeções), sem falhas;
-- CC (`is_prime` = 4, `main` = 2), Halstead e TD em casos calculados à mão;
-- **interpretador** (`Interpreter`): o output esperado dos 15 exemplos e a semântica de C (`-7/2 == -3`, `-7%2 == -1`, overflow de 32 bits, `char`/`bool` como `int`, curto-circuito, âmbitos, erros de execução, limite de passos);
+- CC (`is_prime` = 4, `main` = 2), Halstead (incluindo `IndexAssign` e distinção `char`/`string`) e TD em casos calculados à mão;
+- **interpretador** (`Interpreter`): o output esperado dos 15 exemplos e a semântica de C (`-7/2 == -3`, `-7%2 == -1`, overflow de 32 bits incluindo `INT_MIN % -1 == 0`, `char`/`bool` como `int`, curto-circuito, âmbitos, erros de execução, limite de passos);
 - **o programa faz o mesmo** (`PreservesBehaviour`): para cada exemplo e cada seed, o original, o injetado, o refatorado e o refatorado com legibilidade imprimem exatamente o mesmo. Verificado também à parte com 900 casos (15 exemplos × 20 seeds × 3 versões, 8 injeções), sem falhas. Os programas "perigosos" (`x == true` com `x` int, `c + 0` com `c` char, `f() * 0`, `if (f() > 0) A else A`) confirmam que as salvaguardas existem por boas razões;
-- Rename e Name the Constant (`ReadabilityRefactorings`): casos de aplicação, de não aplicação (shadowing, colisão de nomes) e idempotência nos 15 exemplos.
+- Rename e Name the Constant (`ReadabilityRefactorings`): casos de aplicação, de não aplicação (shadowing, colisão de nomes, literais negativos em declarações) e idempotência nos 15 exemplos;
+- **CLI** (`CLI`): validação de flags incompatíveis com `--inject`, aviso em `--verify` quando a versão original falha e saída de `--compare --readability`.
 
 ### 7.1 Escolhas do interpretador (a spec não as define) 🗳️
 
@@ -193,6 +195,17 @@ Limitação: o interpretador não verifica tipos (não é um compilador). Um pro
 ## 9. Registo de alterações
 
 Para o grupo saber o que mudou em cada contribuição. Mais recente primeiro.
+
+### 2026-12-03 (revisão técnica e correções pós-merge)
+
+| Ficheiro | Alteração |
+| :--- | :--- |
+| `src/smells.py` | **corrigido**: `dc_detect`/`dc_refactor` e `sa_detect`/`sa_refactor` passaram a atuar também sobre instruções isoladas fora de `Block` (ex.: `if (a) if (false) ...;`, `if (a) x = x;`); `ib_refactor` passou a aceitar chavetas assimétricas (`if (c) { s } else s`); `_in_decl_init` evita que literais negativos em declarações (`int min = -100;`) sejam sinalizados como `MN`; `dup_detect` deixou de contar duplamente janelas sobrepostas em blocos duplicados de 4+ instruções |
+| `src/metrics.py` | **corrigido**: `halstead_tokens` passou a contabilizar o operador `"[]"` em `IndexAssign` (`a[i] = x;`) e a distinguir `CharLit` de `StringLit` na contagem de operandos distintos `n2` |
+| `src/interpreter.py` | **corrigido**: `c_mod` passou a aplicar `wrap_int` diretamente sobre o resto com o sinal do dividendo, corrigindo o caso limite `INT_MIN % -1 == 0` em 32 bits |
+| `src/main.py` | **corrigido**: `argparse` rejeita `--inject` combinado com modos incompatíveis ou valores negativos; `compare` e `verify` mostram a contagem real `len(log)` de smells injetados; `verify` emite um aviso quando o programa original termina em erro; `compare` suporta `--readability` |
+| `tests/test_sdvm.py` | de 47 para 58 testes: adicionados testes para `DC`/`SA` fora de blocos, `IB` assimétrico, `MN` negativo, `LF`, `DUP` sem sobreposição, Halstead (`IndexAssign` e `CharLit` vs. `StringLit`), `INT_MIN % -1` e validação da CLI |
+| `plano_e_arquitetura_do_projeto_sdvm.md` | atualizadas as secções §0, §2, §3.1, §3.2, §3.3, §5, §7 e esta secção |
 
 ### 2026-12-02 (branch `alex/interpretador-e-refactorings`)
 

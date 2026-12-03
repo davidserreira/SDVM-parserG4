@@ -3,6 +3,8 @@
     python -m unittest discover tests -v
 """
 
+import contextlib
+import io
 import random
 import sys
 import unittest
@@ -15,6 +17,7 @@ from ast_sdvm import *                                     # noqa: E402
 from interpreter import (                                   # noqa: E402
     SDVMRuntimeError, StepLimitExceeded, outcome, run, same_behaviour,
 )
+from main import main as cli_main                          # noqa: E402
 from metrics import analyze, cyclomatic, halstead           # noqa: E402
 from parser_sdvm import program                             # noqa: E402
 from pretty_printer import pretty                           # noqa: E402
@@ -162,6 +165,29 @@ class Smells(unittest.TestCase):
         out = refactored("bool f(int a) { if (a > 0) { return true; } else { return false; } }")
         self.assertIn("return a > 0;", out)
 
+    def test_dead_code_outside_block(self):
+        src = ("int main() { int a = 1; if (a > 0) if (false) print(1); "
+               "if (a > 0) while (false) print(2); "
+               "if (a > 0) if (true) print(3); else print(4); return 0; }")
+        self.assertEqual(codes(src).count("DC"), 3)
+        ref = refactor(parse(src))
+        self.assertNotIn("DC", [f.code for f in detect(ref)])
+        self.assertTrue(same_behaviour(parse(src), ref))
+
+    def test_self_assignment_outside_block(self):
+        src = "int main() { int x = 1; if (x > 0) x = x; print(x); return 0; }"
+        self.assertIn("SA", codes(src))
+        ref = refactor(parse(src))
+        self.assertNotIn("SA", [f.code for f in detect(ref)])
+        self.assertTrue(same_behaviour(parse(src), ref))
+
+    def test_identical_branches_asymmetric_braces(self):
+        src = "int main() { int a = 1; if (a > 0) { print(1); } else print(1); return 0; }"
+        self.assertIn("IB", codes(src))
+        ref = refactor(parse(src))
+        self.assertNotIn("if", pretty(ref))
+        self.assertTrue(same_behaviour(parse(src), ref))
+
     def test_structural_smells(self):
         cases = {
             "LP": "int f(int a, int b, int c, int d) { return a; }",
@@ -177,10 +203,24 @@ class Smells(unittest.TestCase):
             with self.subTest(code):
                 self.assertIn(code, codes(src))
 
+    def test_long_function_detected(self):
+        stmts = " ".join("print(1);" for _ in range(42))
+        self.assertIn("LF", codes(f"int main() {{ {stmts} return 0; }}"))
+
+    def test_duplicated_code_does_not_double_count_overlapping_windows(self):
+        src = ("int f(int a) { a = 1; print(a); a = 2; print(a); print(9); "
+               "a = 1; print(a); a = 2; print(a); return a; }")
+        self.assertEqual(codes(src).count("DUP"), 1)
+
     def test_for_counters_and_named_constants_are_fine(self):
         found = codes("int main() { int max = 100; for (int i = 0; i < max; i = i + 1) print(i); return 0; }")
         self.assertNotIn("SI", found)
         self.assertNotIn("MN", found)
+
+    def test_negative_literal_in_declaration_is_not_magic_number(self):
+        src = "int main() { int min = -100; int arr[2] = {-50, 200}; print(min + arr[0]); return 0; }"
+        self.assertNotIn("MN", codes(src))
+        self.assertEqual(refactor(parse(src), readability=True), parse(src))
 
 
 class InjectionAndRefactoring(unittest.TestCase):
@@ -219,6 +259,12 @@ class Metrics(unittest.TestCase):
         self.assertEqual((h["n1"], h["N1"]), (2, 2))            # return, +
         self.assertEqual((h["n2"], h["N2"]), (2, 3))            # a (param, uso), 1
 
+    def test_halstead_index_assign_and_char_vs_string(self):
+        h_arr = halstead(parse("int f() { int a[2]; a[0] = 1; return a[0]; }"))
+        self.assertEqual((h_arr["n1"], h_arr["N1"]), (3, 4))    # [], =, return (com [] duas vezes)
+        h_lit = halstead(parse('int f() { char c = \'a\'; print("a"); return 0; }'))
+        self.assertEqual((h_lit["n2"], h_lit["N2"]), (4, 4))    # c, CharLit('a'), StringLit("a"), 0
+
     def test_technical_debt(self):
         td = analyze(parse("int twice(int value) { return value * 1; }")).td
         self.assertEqual(td.principal, 5)                      # um RA
@@ -247,6 +293,9 @@ class Interpreter(unittest.TestCase):
 
     def test_int_wraps_around_at_32_bits(self):
         self.assertEqual(output("int main() { int a = 2147483647; print(a + 1); return 0; }"), ["-2147483648"])
+
+    def test_int_min_modulo_minus_one(self):
+        self.assertEqual(output("int main() { int a = -2147483647 - 1; print(a % -1); return 0; }"), ["0"])
 
     def test_char_and_bool_promote_to_int(self):
         self.assertEqual(output("int main() { char c = 'a'; print(c); print(c + 0); print(true + true); return 0; }"),
@@ -386,6 +435,36 @@ class PreservesBehaviour(unittest.TestCase):
             with self.subTest(src):
                 ast = parse(src)
                 self.assertTrue(same_behaviour(ast, refactor(ast, readability=True)))
+
+
+class CLI(unittest.TestCase):
+    def test_inject_with_incompatible_mode_errors(self):
+        sample = str(EXAMPLES[0])
+        for argv in (
+            ["--analyze", "--inject", "2", sample],
+            ["--refactor", "--inject", "2", sample],
+            ["--run", "--inject", "2", sample],
+            ["--pretty", "--inject", "2", sample],
+            ["--all", "--inject", "2"],
+            ["--inject", "-1", sample],
+        ):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    cli_main(argv)
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_verify_warns_when_original_errors(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli_main(["--verify", str(ROOT / "spec/examples/even_or_odd")])
+        self.assertIn("AVISO:", buf.getvalue())
+
+    def test_compare_with_readability(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli_main(["--compare", "--readability", str(ROOT / "spec/examples/prime_check")])
+        self.assertEqual(rc, 0)
+        self.assertIn("refat. + legib.", buf.getvalue())
 
 
 if __name__ == "__main__":

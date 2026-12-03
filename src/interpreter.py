@@ -5,7 +5,7 @@ Para que serve: validar os refactorings. Um refactoring não pode mudar o compor
 original, o injetado e o refatorado e comparar o que cada um imprime (`same_behaviour`).
 
 Semântica (a spec manda seguir a de C; as escolhas onde a spec não diz nada estão marcadas
-com [escolha] e documentadas no plano, §8):
+com [escolha] e documentadas no plano, §7.1):
   * `int` tem 32 bits com sinal e dá a volta no overflow [escolha: em C é indefinido];
   * `/` entre inteiros trunca para zero (`-7 / 2 == -3`) e `%` tem o sinal do dividendo
     (`-7 % 2 == -1`); dividir por zero é um erro de execução;
@@ -125,7 +125,8 @@ def c_mod(a, b):
         raise SDVMRuntimeError("`%` só aceita inteiros")
     if b == 0:
         raise SDVMRuntimeError("divisão por zero")
-    return a - b * int(c_div(a, b))                      # o resto tem o sinal de `a`
+    r = abs(a) % abs(b)
+    return wrap_int(-r if a < 0 else r)                  # o resto tem o sinal de `a`
 
 
 # --------------------------------------------------------------------- interpretador

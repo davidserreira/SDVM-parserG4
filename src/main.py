@@ -7,10 +7,10 @@ Uso (a partir de src, com o venv ativo):
   python main.py --analyze <ficheiro> ...      métricas, smells e Technical Debt
   python main.py --refactor <ficheiro>         código depois dos refactorings automáticos
   python main.py --inject N [--seed S] <fich.> código com N smells injetados ao acaso
-  python main.py --compare [--inject N] [--seed S] <ficheiro>
+  python main.py --compare [--inject N] [--seed S] [--readability] <ficheiro>
                                                tabela original / injetado / refatorado
   python main.py --run <ficheiro> [--stdin "1 2"]   executa o programa (mini-interpretador)
-  python main.py --verify [--inject N] [--seed S] [--stdin "1 2"] <ficheiro>
+  python main.py --verify [--inject N] [--seed S] [--stdin "1 2"] [--readability] <ficheiro>
                                                confirma que original / injetado / refatorado
                                                imprimem o mesmo
   python main.py --refactor --readability <f>  junta o Rename (SI) e o Name the Constant (MN)
@@ -116,15 +116,17 @@ def injected(ast, n, seed):
     new, log = inject(ast, n, rng)
     header = f"// {len(log)} smells injetados (seed {seed}): " + ", ".join(
         f"{c} ({BY_CODE[c].name})" for c in log)
-    return new, header
+    return new, log, header
 
 
-def compare(ast, text, n, seed):
+def compare(ast, text, n, seed, readability=False):
     rows = [("original", analyze(ast, text))]
     if n:
-        ast, _ = injected(ast, n, seed)
-        rows.append((f"injetado ({n})", analyze(ast)))
+        ast, log, _ = injected(ast, n, seed)
+        rows.append((f"injetado ({len(log)})", analyze(ast)))
     rows.append(("refatorado", analyze(refactor(ast))))
+    if readability:
+        rows.append(("refat. + legib.", analyze(refactor(ast, readability=True))))
 
     print(f"{'versão':<16}{'NCLOC':>6}{'CC':>5}{'smells':>8}{'TD (min)':>10}{'ratio':>8}{'rating':>8}")
     for name, r in rows:
@@ -153,8 +155,8 @@ def verify(ast, n, seed, stdin, readability):
     """Compara o que cada versão imprime. Devolve True se forem todas iguais."""
     versions = [("original", ast)]
     if n:
-        ast, _ = injected(ast, n, seed)
-        versions.append((f"injetado ({n})", ast))
+        ast, log, _ = injected(ast, n, seed)
+        versions.append((f"injetado ({len(log)})", ast))
     versions.append(("refatorado", refactor(ast)))
     if readability:
         versions.append(("refatorado + legibilidade", refactor(ast, readability=True)))
@@ -163,6 +165,8 @@ def verify(ast, n, seed, stdin, readability):
     for name, r in results:
         shown = f"{len(r[1])} linhas impressas, main devolveu {r[2]}" if r[0] == "ok" else f"erro ({r[1]})"
         print(f"{name:<26}{'igual' if r == expected else 'DIFERENTE':<10}{shown}")
+    if expected[0] == "erro":
+        print(f"AVISO: a versão original terminou com erro ({expected[1]}); verifique --stdin.")
     return all(r == expected for _, r in results)
 
 
@@ -182,11 +186,17 @@ def main(argv):
     mode.add_argument("--verify", action="store_true", help="confirma que o comportamento se mantém")
     ap.add_argument("--stdin", default="", help="input do programa (palavras separadas por espaços)")
     ap.add_argument("--readability", action="store_true",
-                    help="com --refactor/--verify: junta o Rename (SI) e o Name the Constant (MN)")
+                    help="com --refactor/--compare/--verify: junta o Rename (SI) e o Name the Constant (MN)")
     ap.add_argument("--inject", type=int, metavar="N", help="injeta N smells aleatórios")
     ap.add_argument("--seed", type=int, default=0, help="semente da injeção (reprodutível)")
     ap.add_argument("files", nargs="*")
     args = ap.parse_args(argv)
+
+    if args.inject is not None:
+        if args.inject < 0:
+            ap.error("--inject exige um número não negativo")
+        if args.all or args.pretty or args.analyze or args.refactor or args.run:
+            ap.error("--inject só pode ser usado isoladamente ou com --compare / --verify")
 
     if args.all:
         return 0 if check_examples() else 1
@@ -217,9 +227,9 @@ def main(argv):
             ok = verify(ast, args.inject or 0, args.seed, args.stdin, args.readability) and ok
         elif args.compare:
             print(f"=== {path}")
-            compare(ast, text, args.inject or 0, args.seed)
+            compare(ast, text, args.inject or 0, args.seed, args.readability)
         elif args.inject is not None:
-            new, header = injected(ast, args.inject, args.seed)
+            new, _, header = injected(ast, args.inject, args.seed)
             print(header)
             print(pretty(new), end="")
         elif args.pretty:

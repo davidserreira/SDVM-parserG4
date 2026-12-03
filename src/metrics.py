@@ -46,7 +46,8 @@ def halstead_tokens(node):
     def tok(n, z):
         match n:
             case IntLit(v) | FloatLit(v) | CharLit(v) | StringLit(v) | BoolLit(v):
-                return [("opd", repr(v))]
+                # inclui o tipo do nó para distinguir CharLit('a') de StringLit("a")
+                return [("opd", f"{type(n).__name__}:{v!r}")]
             case Var(name):
                 p = parent(z)
                 if isinstance(p, Call) and p.function is n:
@@ -66,8 +67,10 @@ def halstead_tokens(node):
                 return [("op", "u" + UNARY[type(n)])]
             case VarDecl(_, name, init) | ArrayDecl(_, name, _, init):
                 return [("opd", name)] + ([("op", "=")] if init is not None else [])
-            case Assign(name, _) | IndexAssign(name, _, _):
+            case Assign(name, _):
                 return [("opd", name), ("op", "=")]
+            case IndexAssign(name, _, _):
+                return [("opd", name), ("op", "[]"), ("op", "=")]
             case Read(name):
                 return [("op", "read"), ("opd", name)]
             case If(_, _, orelse):
