@@ -9,6 +9,11 @@ Uso (a partir de src, com o venv ativo):
   python main.py --inject N [--seed S] <fich.> código com N smells injetados ao acaso
   python main.py --compare [--inject N] [--seed S] <ficheiro>
                                                tabela original / injetado / refatorado
+  python main.py --run <ficheiro> [--stdin "1 2"]   executa o programa (mini-interpretador)
+  python main.py --verify [--inject N] [--seed S] [--stdin "1 2"] <ficheiro>
+                                               confirma que original / injetado / refatorado
+                                               imprimem o mesmo
+  python main.py --refactor --readability <f>  junta o Rename (SI) e o Name the Constant (MN)
 """
 
 import argparse
@@ -19,6 +24,7 @@ from pathlib import Path
 
 from parsy import ParseError
 
+from interpreter import SDVMRuntimeError, outcome, run
 from metrics import analyze, format_report
 from parser_sdvm import program
 from pretty_printer import pretty
@@ -131,6 +137,35 @@ def compare(ast, text, n, seed):
         print(f"{name:<16}{smells}")
 
 
+def run_program(ast, stdin):
+    """Executa e mostra o output. Devolve True se o programa correu até ao fim."""
+    try:
+        result = run(ast, stdin)
+    except SDVMRuntimeError as e:
+        print(f"erro de execução: {e}")
+        return False
+    print(result.text, end="")
+    print(f"// main devolveu {result.exit_code}")
+    return True
+
+
+def verify(ast, n, seed, stdin, readability):
+    """Compara o que cada versão imprime. Devolve True se forem todas iguais."""
+    versions = [("original", ast)]
+    if n:
+        ast, _ = injected(ast, n, seed)
+        versions.append((f"injetado ({n})", ast))
+    versions.append(("refatorado", refactor(ast)))
+    if readability:
+        versions.append(("refatorado + legibilidade", refactor(ast, readability=True)))
+    results = [(name, outcome(v, stdin)) for name, v in versions]
+    expected = results[0][1]
+    for name, r in results:
+        shown = f"{len(r[1])} linhas impressas, main devolveu {r[2]}" if r[0] == "ok" else f"erro ({r[1]})"
+        print(f"{name:<26}{'igual' if r == expected else 'DIFERENTE':<10}{shown}")
+    return all(r == expected for _, r in results)
+
+
 def main(argv):
     # o terminal do Windows não é UTF-8 por omissão
     if hasattr(sys.stdout, "reconfigure"):
@@ -143,6 +178,11 @@ def main(argv):
     mode.add_argument("--analyze", action="store_true", help="métricas, smells e Technical Debt")
     mode.add_argument("--refactor", action="store_true", help="aplica os refactorings automáticos")
     mode.add_argument("--compare", action="store_true", help="original / injetado / refatorado")
+    mode.add_argument("--run", action="store_true", help="executa o programa")
+    mode.add_argument("--verify", action="store_true", help="confirma que o comportamento se mantém")
+    ap.add_argument("--stdin", default="", help="input do programa (palavras separadas por espaços)")
+    ap.add_argument("--readability", action="store_true",
+                    help="com --refactor/--verify: junta o Rename (SI) e o Name the Constant (MN)")
     ap.add_argument("--inject", type=int, metavar="N", help="injeta N smells aleatórios")
     ap.add_argument("--seed", type=int, default=0, help="semente da injeção (reprodutível)")
     ap.add_argument("files", nargs="*")
@@ -165,11 +205,16 @@ def main(argv):
             print(f"=== {path}")
             print(format_report(analyze(ast, text)))
         elif args.refactor:
-            new = refactor(ast)
+            new = refactor(ast, readability=args.readability)
             print(pretty(new), end="")
             before, after = analyze(ast, text).td, analyze(new).td
             print(f"// TD: {before.principal} -> {after.principal} min "
                   f"(rating {before.rating} -> {after.rating})")
+        elif args.run:
+            ok = run_program(ast, args.stdin) and ok
+        elif args.verify:
+            print(f"=== {path}")
+            ok = verify(ast, args.inject or 0, args.seed, args.stdin, args.readability) and ok
         elif args.compare:
             print(f"=== {path}")
             compare(ast, text, args.inject or 0, args.seed)

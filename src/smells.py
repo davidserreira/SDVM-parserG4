@@ -12,6 +12,7 @@ ou efeitos, a regra não se aplica (ver analysis.py).
 
 import copy
 import random
+import re
 from collections import Counter
 from dataclasses import dataclass
 from typing import Callable
@@ -58,6 +59,10 @@ class Smell:
     detect: Callable[[Context], list[Finding]]
     refactor: Callable | None = None            # ctx -> worker(node, z)
     inject: Callable | None = None              # (ctx, rng) -> worker(node, z)
+    # Refactorings "de legibilidade" (SI, MN): não fazem parte do `refactor()` por omissão,
+    # porque mudam o texto do programa de forma mais subjetiva (nomes, constantes) e por isso
+    # não desfazem as injeções. Pedem-se com `refactor(p, readability=True)` ou `codes=`.
+    opt_in: bool = False
 
 
 # --------------------------------------------------------------------- utilitários
@@ -483,14 +488,51 @@ def gm_detect(ctx):
     return out
 
 
+def is_magic_number(node, z):
+    """Literal numérico fora de {0, 1} que não está a ser usado para dar nome a um valor
+    (`int max = 100;` já dá nome ao valor)."""
+    return (isinstance(node, (IntLit, FloatLit)) and node.value not in MAGIC_NUMBER_ALLOWED
+            and not isinstance(parent(z), (VarDecl, ArrayDecl)))
+
+
 def mn_detect(ctx):
     def magic(node, z):
-        if not isinstance(node, (IntLit, FloatLit)) or node.value in MAGIC_NUMBER_ALLOWED:
+        if not is_magic_number(node, z):
             fail()
-        if isinstance(parent(z), (VarDecl, ArrayDecl)):
-            fail()                              # `int max = 100;` já dá nome ao valor
         return [Finding("MN", ctx.function_at(z), short(node))]
     return collect(tuz(magic), ctx.program)
+
+
+def mn_refactor(ctx):
+    """Name the Constant: cada valor mágico passa a ser uma variável global com nome.
+    Um valor, um nome (`CONST_100`): a ferramenta não sabe o que o número significa, por isso
+    o nome é mecânico e convém trocá-lo à mão (`rename_identifier`). Só números: a linguagem
+    não tem tipo `string`, logo as strings repetidas (MS) não se podem pôr numa variável."""
+    def name_the_constants(node, z):
+        if not isinstance(node, Program):
+            fail()
+        found = collect(tuz(lambda n, zz: [n] if is_magic_number(n, zz) else fail()), node)
+        if not found:
+            fail()
+        names, decls = {}, []
+        for lit in found:                       # ordem de aparição: o resultado é estável
+            key = (type(lit), lit.value)
+            if key in names:
+                continue
+            name = "CONST_" + re.sub(r"[^A-Za-z0-9]", "_", repr(lit.value))
+            while name in ctx.names:
+                name += "_"
+            ctx.names.add(name)
+            names[key] = name
+            decls.append(VarDecl("int" if isinstance(lit, IntLit) else "double", name, lit))
+
+        def use_constant(n, zz):
+            if is_magic_number(n, zz):
+                return Var(names[(type(n), n.value)])
+            fail()
+        new = apply_tp(full_tdTP, try_tp(tpz(use_constant)), node)
+        return Program(decls + new.decls)       # as constantes vêm primeiro: já existem quando se usam
+    return name_the_constants
 
 
 def ms_detect(ctx):
@@ -512,6 +554,107 @@ def si_detect(ctx):
             fail()
         return [Finding("SI", ctx.function_at(z), f"'{name}'")]
     return collect(tuz(short_name), ctx.program)
+
+
+# --- SI: Rename -----------------------------------------------------------------------
+
+def _rename_worker(old, new):
+    def rename(node):
+        match node:
+            case Var(n) if n == old:
+                return Var(new)
+            case Assign(n, v) if n == old:
+                return Assign(new, v)
+            case IndexAssign(n, i, v) if n == old:
+                return IndexAssign(new, i, v)
+            case Read(n) if n == old:
+                return Read(new)
+            case VarDecl(t, n, i) if n == old:
+                return VarDecl(t, new, i)
+            case ArrayDecl(t, n, size, i) if n == old:
+                return ArrayDecl(t, new, size, i)
+            case Param(t, n) if n == old:
+                return Param(t, new)
+            case FuncDef(r, n, ps, b) if n == old:
+                return FuncDef(r, new, ps, b)
+        fail()
+    return rename
+
+
+def rename_identifier(node, old, new):
+    """Renomeia `old` para `new` em todo o `node` (declaração e usos): o `renameDefs` +
+    `renameUses` da teórica, numa só passagem. Não verifica âmbitos nem colisões: quem
+    chama garante que `new` é um nome novo e que `old` não tem outro significado (shadowing)."""
+    return apply_tp(full_tdTP, try_tp(tp(_rename_worker(old, new))), node)
+
+
+_NAME_BASE = {"int": "number", "double": "decimal", "char": "letter", "bool": "flag"}
+
+
+def _name_base(t):
+    return "values" if t.endswith("[]") else _NAME_BASE[t]
+
+
+def _fresh_name(ctx, base):
+    """`base`, ou `base1`, `base2`, ... se já existir (e regista-o como usado)."""
+    name, i = base, 0
+    while name in ctx.names:
+        i += 1
+        name = f"{base}{i}"
+    ctx.names.add(name)
+    return name
+
+
+def _declared_names(f):
+    """[(nome, tipo, é contador do for)] de tudo o que a função `f` declara."""
+    out = [(p.name, p.param_type, False) for p in f.params]
+
+    def decl(node, z):
+        if isinstance(node, (VarDecl, ArrayDecl)):
+            return [(node.name, _decl_t(node), isinstance(parent(z), For))]
+        fail()
+    return out + collect(tuz(decl), f.body)
+
+
+def _decl_t(d):
+    return f"{d.elem_type}[]" if isinstance(d, ArrayDecl) else d.var_type
+
+
+def si_refactor(ctx):
+    """Rename dos identificadores de uma letra, só quando é seguro:
+      * locais e parâmetros: o nome é declarado uma única vez na função e não é global
+        nem função (senão haveria shadowing e não se sabe que usos pertencem a quem);
+      * globais e funções: nenhuma função declara um local/parâmetro com esse nome.
+    Os contadores do `for` ficam como estão (como na deteção). O novo nome vem do tipo
+    (`number`, `decimal`, `letter`, `flag`, `values`, `function`), mecânico: convém trocá-lo."""
+    def rename_short_identifiers(node, z):
+        match node:
+            case FuncDef():
+                declared = _declared_names(node)
+                count = Counter(n for n, _, _ in declared)
+                todo = [(n, t) for n, t, counter in declared
+                        if len(n) == 1 and count[n] == 1 and not counter
+                        and n not in ctx.globals and n not in ctx.functions]
+                if not todo:
+                    fail()
+                for old, t in todo:
+                    node = rename_identifier(node, old, _fresh_name(ctx, _name_base(t)))
+                return node
+            case Program():
+                local = {n for f in node.decls if isinstance(f, FuncDef)
+                         for n, _, _ in _declared_names(f)}
+                top = Counter(d.name for d in node.decls)
+                todo = []
+                for d in node.decls:
+                    if len(d.name) == 1 and top[d.name] == 1 and d.name not in local:
+                        todo.append((d.name, "function" if isinstance(d, FuncDef) else _name_base(_decl_t(d))))
+                if not todo:
+                    fail()
+                for old, base in todo:
+                    node = rename_identifier(node, old, _fresh_name(ctx, base))
+                return node
+        fail()
+    return rename_short_identifiers
 
 
 def cx_detect(ctx):
@@ -561,9 +704,9 @@ SMELLS = [
     Smell("LP", "Long Parameter List", "Estruturais", 20, lp_detect),
     Smell("DN", "Deep Nesting", "Estruturais", 20, dn_detect),
     Smell("GM", "Global Mutable State", "Estruturais", 25, gm_detect),
-    Smell("MN", "Magic Number", "Estruturais", 5, mn_detect),
+    Smell("MN", "Magic Number", "Estruturais", 5, mn_detect, mn_refactor, opt_in=True),
     Smell("MS", "Magic String", "Estruturais", 5, ms_detect),
-    Smell("SI", "Short Identifier", "Estruturais", 5, si_detect),
+    Smell("SI", "Short Identifier", "Estruturais", 5, si_detect, si_refactor, opt_in=True),
     Smell("CX", "Complex Conditional", "Estruturais", 15, cx_detect),
     Smell("DUP", "Duplicated Code", "Estruturais", 25, dup_detect),
 ]
@@ -575,14 +718,23 @@ def detect(prog, codes=None):
     return [f for s in SMELLS if codes is None or s.code in codes for f in s.detect(ctx)]
 
 
-def refactor(prog, codes=None, max_rounds=10):
-    """Aplica todos os refactorings automáticos com um único `innermost` (as regras
+def _selected(s, codes, readability):
+    if not s.refactor:
+        return False
+    if codes is not None:
+        return s.code in codes
+    return readability or not s.opt_in
+
+
+def refactor(prog, codes=None, readability=False, max_rounds=10):
+    """Aplica os refactorings automáticos com um único `innermost` (as regras
     ativam-se umas às outras), repetido até ao ponto fixo (o contexto de tipos é
-    recalculado em cada ronda)."""
+    recalculado em cada ronda). Por omissão só os 7 que desfazem as injeções;
+    `readability=True` junta o Rename (SI) e o Name the Constant (MN); `codes` escolhe
+    smells à mão."""
     for _ in range(max_rounds):
         ctx = Context(prog)
-        workers = [tpz(s.refactor(ctx)) for s in SMELLS
-                   if s.refactor and (codes is None or s.code in codes)]
+        workers = [tpz(s.refactor(ctx)) for s in SMELLS if _selected(s, codes, readability)]
         new = apply_tp(innermost, first_of(*workers), prog)
         if new == prog:
             break
