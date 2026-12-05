@@ -12,7 +12,7 @@
 import re
 from functools import reduce
 
-from parsy import alt, eof, fail, forward_declaration, generate, regex, seq, string, success
+from parsy import alt, eof, fail, forward_declaration, generate, line_info, regex, seq, string, success
 
 from ast_sdvm import *
 
@@ -33,6 +33,16 @@ def lexeme(p):
 
 def symbol(s):
     return lexeme(string(s))
+
+
+# NOVO (05/12/2026): `at_line(p)` reconhece `p` e guarda no nó a linha onde começou
+# (o `line_info` do parsy dá a linha a contar de 0). Os espaços e comentários antes do
+# nó já foram consumidos pelo token anterior, por isso a posição é a do primeiro token.
+def at_line(p):
+    def mark(pos, node):
+        node.line = pos[0] + 1
+        return node
+    return seq(line_info, p).combine(mark)
 
 
 # ALTERADO (23/10/2026): antes recebia só os símbolos e devolvia a string do
@@ -162,13 +172,13 @@ def variable_declaration_core():
     return ArrayDecl(var_type, name, size, init)
 
 
-variable_declaration = variable_declaration_core << symbol(";")
+variable_declaration = at_line(variable_declaration_core) << symbol(";")
 
 # --------------------------------------------------------------------- Instruções
 
 statement = forward_declaration()
 
-block = (symbol("{") >> statement.many() << symbol("}")).map(Block)
+block = at_line((symbol("{") >> statement.many() << symbol("}")).map(Block))
 
 
 @generate
@@ -207,13 +217,13 @@ def while_statement():
 def for_statement():
     yield keyword("for")
     yield symbol("(")
-    init = yield (variable_declaration_core | assignment_core).optional()
+    init = yield at_line(variable_declaration_core | assignment_core).optional()
     yield symbol(";")
     cond = yield expression.optional()
     yield symbol(";")
     # A gramática diz `expression_optional`, mas os exemplos da turma usam
     # atribuições (`i = i + 1`). Aceitam-se as duas; a atribuição primeiro.
-    update = yield (assignment_core | expression).optional()
+    update = yield (at_line(assignment_core) | expression).optional()
     yield symbol(")")
     body = yield statement
     return For(init, cond, update, body)
@@ -228,7 +238,7 @@ continue_statement = (keyword("continue") >> symbol(";")).map(lambda _: Continue
 function_call = seq(primary, symbol("(") >> argument_list_optional << symbol(")")).combine(Call)
 call_statement = (function_call << symbol(";")).map(CallStmt)
 
-statement.become(
+statement.become(at_line(
     block
     | variable_declaration
     | if_statement
@@ -241,7 +251,7 @@ statement.become(
     | continue_statement
     | assignment                # IDENTIFIER ... "=" ...
     | call_statement            # IDENTIFIER "(" ... — se não for atribuição, tenta chamada
-)
+))
 
 # --------------------------------------------------------------------- Programa
 
@@ -259,7 +269,7 @@ def function_definition():
 
 # `int f(...) {...}` e `int x;` começam ambos por `type IDENTIFIER`: tenta-se a
 # função e, se falhar no `(`, o parsy volta atrás e tenta a variável.
-declaration = function_definition | variable_declaration
+declaration = at_line(function_definition) | variable_declaration
 
 # ALTERADO (19/10/2026), só comentário: o `.parse()` do parsy já exige chegar ao
 # fim do texto, por isso o lixo no fim seria rejeitado mesmo sem `eof`. O `eof`

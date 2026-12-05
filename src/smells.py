@@ -1,10 +1,11 @@
 """Catálogo de smells: deteção (TU), refactoring (TP com `innermost`) e injeção
-(`once_randomTP`). Ver a tabela no plano (§3).
+(`once_randomTP`). Ver o catálogo no relatório (§4).
 
 Smells automáticos: a deteção é "as posições onde o refactoring se aplica", por isso
 detetar e eliminar ficam sempre coerentes ("TD removal = refactorings", TechnicalDebt
 slide 19), e cada injeção é exatamente desfeita pelo refactoring correspondente.
-Smells estruturais: só deteção (entram no diagnóstico e no TD).
+Smells estruturais: deteção (entram no diagnóstico e no TD); quatro deles (SI, MN, CX, DUP)
+têm um refactoring opcional, que só se aplica com `readability=True`.
 
 Regra de ouro: um refactoring não muda o comportamento. Em caso de dúvida sobre tipos
 ou efeitos, a regra não se aplica (ver analysis.py).
@@ -49,6 +50,7 @@ class Finding:
     function: str | None
     detail: str
     gap: int = 0                                # unidades acima do limiar (custos lineares)
+    line: int | None = None                     # linha no ficheiro (None em nós criados pelas transformações)
 
 
 @dataclass
@@ -62,8 +64,8 @@ class Smell:
     detect: Callable[[Context], list[Finding]]
     refactor: Callable | None = None            # ctx -> worker(node, z)
     inject: Callable | None = None              # (ctx, rng) -> worker(node, z)
-    # Refactorings "de legibilidade" (SI, MN): não fazem parte do `refactor()` por omissão,
-    # porque mudam o texto do programa de forma mais subjetiva (nomes, constantes) e por isso
+    # Refactorings opcionais, "de legibilidade" (SI, MN, CX, DUP): não fazem parte do `refactor()`
+    # por omissão, porque inventam nomes (variáveis, constantes, funções) e por isso
     # não desfazem as injeções. Pedem-se com `refactor(p, readability=True)` ou `codes=`.
     opt_in: bool = False
     sonar: str = ""                             # regra equivalente do SonarQube
@@ -79,6 +81,17 @@ def short(node, width=70):
     lines = pretty(node).strip().splitlines()
     s = lines[0] + (" ..." if len(lines) > 1 else "")
     return s if len(s) <= width else s[:width - 3] + "..."
+
+
+def line_at(z):
+    """Linha da instrução (ou função) mais próxima que contém a posição `z`: as expressões
+    não guardam linha, ficam com a da instrução onde estão."""
+    u = z
+    while u is not None:
+        if (line := getattr(u.node(), "line", None)) is not None:
+            return line
+        u = u.up()
+    return None
 
 
 def stmt_position(z):
@@ -113,7 +126,7 @@ def detect_by_refactor(code, refactor):
 
         def finder(node, z):
             worker(node, z)                     # StrategicError se não se aplica
-            return [Finding(code, ctx.function_at(z), short(node))]
+            return [Finding(code, ctx.function_at(z), short(node), line=line_at(z))]
         return collect(tuz(finder), ctx.program)
     return detect
 
@@ -220,9 +233,10 @@ def _self_assign(s):
 def sa_detect(ctx):
     def finder(node, z):
         if isinstance(node, Block):
-            return [Finding("SA", ctx.function_at(z), short(s)) for s in node.stmts if _self_assign(s)]
+            return [Finding("SA", ctx.function_at(z), short(s), line=s.line)
+                    for s in node.stmts if _self_assign(s)]
         if _self_assign(node) and stmt_position(z) and not isinstance(parent(z), Block):
-            return [Finding("SA", ctx.function_at(z), short(node))]
+            return [Finding("SA", ctx.function_at(z), short(node), line=line_at(z))]
         fail()
     return collect(tuz(finder), ctx.program)
 
@@ -263,14 +277,14 @@ def _dead_stmt(s):
 
 
 def _dead_in_block(stmts):
-    """Descrição do código morto num bloco: if/while com condição constante e
-    instruções depois de return/break/continue."""
+    """[(descrição, linha)] do código morto num bloco: if/while com condição constante e
+    instruções depois de return/break/continue (a linha é a da primeira inalcançável)."""
     found = []
     for i, s in enumerate(stmts):
         if (d := _dead_stmt(s)) is not None:
-            found.append(d)
+            found.append((d, s.line))
         if isinstance(s, JUMPS) and i < len(stmts) - 1:
-            found.append(f"{len(stmts) - i - 1} instrução(ões) depois de {short(s)}")
+            found.append((f"{len(stmts) - i - 1} instrução(ões) depois de {short(s)}", stmts[i + 1].line))
             break
     return found
 
@@ -278,9 +292,10 @@ def _dead_in_block(stmts):
 def dc_detect(ctx):
     def finder(node, z):
         if isinstance(node, Block):
-            return [Finding("DC", ctx.function_at(z), d) for d in _dead_in_block(node.stmts)]
+            return [Finding("DC", ctx.function_at(z), d, line=line)
+                    for d, line in _dead_in_block(node.stmts)]
         if not isinstance(parent(z), Block) and (d := _dead_stmt(node)) is not None:
-            return [Finding("DC", ctx.function_at(z), d)]
+            return [Finding("DC", ctx.function_at(z), d, line=line_at(z))]
         fail()
     return collect(tuz(finder), ctx.program)
 
@@ -423,7 +438,8 @@ def nb_detect(ctx):
     def finder(node, z):
         if not isinstance(node, Block):
             fail()
-        return [Finding("NB", ctx.function_at(z), short(s)) for s in node.stmts if _plain_block(s)]
+        return [Finding("NB", ctx.function_at(z), short(s), line=s.line)
+                for s in node.stmts if _plain_block(s)]
     return collect(tuz(finder), ctx.program)
 
 
@@ -503,7 +519,8 @@ def unused_locals(ctx, f):
 
 
 def uv_detect(ctx):
-    return [Finding("UV", f.name, f"'{d.name}' declarada e nunca lida" + ("" if ok else " (só reportada)"))
+    return [Finding("UV", f.name, f"'{d.name}' declarada e nunca lida" + ("" if ok else " (só reportada)"),
+                    line=d.line)
             for f in functions(ctx) for d, ok in unused_locals(ctx, f)]
 
 
@@ -542,18 +559,23 @@ def ncloc(text):
 
 
 def lf_detect(ctx):
-    return [Finding("LF", f.name, f"{n} linhas (limiar {LONG_FUNCTION_NCLOC})")
+    return [Finding("LF", f.name, f"{n} linhas (limiar {LONG_FUNCTION_NCLOC})", line=f.line)
             for f in functions(ctx) if (n := ncloc(pretty(f))) > LONG_FUNCTION_NCLOC]
 
 
 def lp_detect(ctx):
-    return [Finding("LP", f.name, f"{len(f.params)} parâmetros")
+    return [Finding("LP", f.name, f"{len(f.params)} parâmetros", line=f.line)
             for f in functions(ctx) if len(f.params) >= LONG_PARAMETER_LIST]
 
 
 def nesting_depths(f):
     """Profundidade de cada if/while/for da função (um `else if` não conta como
     mais um nível, como no SonarQube)."""
+    return [d for d, _ in _nesting(f)]
+
+
+def _nesting(f):
+    """[(profundidade, linha)] de cada if/while/for da função."""
     def depth(node, z):
         if not isinstance(node, CONTROL):
             fail()
@@ -563,28 +585,41 @@ def nesting_depths(f):
             if isinstance(n, CONTROL) and not (isinstance(n, If) and n.orelse is prev and isinstance(prev, If)):
                 d += 1
             prev = n
-        return [d]
+        return [(d, node.line)]
     return collect(tuz(depth), f.body)
 
 
 def dn_detect(ctx):
     out = []
     for f in functions(ctx):
-        d = max(nesting_depths(f), default=0)
-        if d > DEEP_NESTING:
-            out.append(Finding("DN", f.name, f"profundidade {d} (limiar {DEEP_NESTING})"))
+        d, line = max(_nesting(f), key=lambda dl: dl[0], default=(0, None))
+        if d > DEEP_NESTING:                    # a linha é a do primeiro nó mais fundo
+            out.append(Finding("DN", f.name, f"profundidade {d} (limiar {DEEP_NESTING})", line=line))
     return out
+
+
+def _write_lines(f):
+    """{nome: linha da primeira escrita} dentro da função `f`."""
+    def write(node, z):
+        match node:
+            case Assign(name, _) | IndexAssign(name, _, _) | Read(name):
+                return [(name, line_at(z))]
+        fail()
+    first = {}
+    for name, line in collect(tuz(write), f):
+        first.setdefault(name, line)
+    return first
 
 
 def gm_detect(ctx):
     out = []
     for f in functions(ctx):
-        _, writes = _usage(f)
+        writes = _write_lines(f)
         local = {p.name for p in f.params} | {d.name for d in collect(
             tu(lambda n: [n] if isinstance(n, (VarDecl, ArrayDecl)) else fail()), f.body)}
         for name in sorted(writes):
             if name in ctx.globals and name not in local:
-                out.append(Finding("GM", f.name, f"escreve na global '{name}'"))
+                out.append(Finding("GM", f.name, f"escreve na global '{name}'", line=writes[name]))
     return out
 
 
@@ -609,7 +644,7 @@ def mn_detect(ctx):
     def magic(node, z):
         if not is_magic_number(node, z):
             fail()
-        return [Finding("MN", ctx.function_at(z), short(node))]
+        return [Finding("MN", ctx.function_at(z), short(node), line=line_at(z))]
     return collect(tuz(magic), ctx.program)
 
 
@@ -646,9 +681,13 @@ def mn_refactor(ctx):
 
 
 def ms_detect(ctx):
-    strings = collect(tu(lambda n: [n.value] if isinstance(n, StringLit) else fail()), ctx.program)
-    return [Finding("MS", None, f'"{s}" repetida {k} vezes', gap=k - 1)
-            for s, k in Counter(strings).items() if k >= 2]
+    strings = collect(tuz(lambda n, z: [(n.value, line_at(z))] if isinstance(n, StringLit) else fail()),
+                      ctx.program)
+    first = {}
+    for value, line in strings:
+        first.setdefault(value, line)
+    return [Finding("MS", None, f'"{s}" repetida {k} vezes', gap=k - 1, line=first[s])
+            for s, k in Counter(v for v, _ in strings).items() if k >= 2]
 
 
 def si_detect(ctx):
@@ -662,7 +701,7 @@ def si_detect(ctx):
                 fail()
         if len(name) > 1:
             fail()
-        return [Finding("SI", ctx.function_at(z), f"'{name}'")]
+        return [Finding("SI", ctx.function_at(z), f"'{name}'", line=line_at(z))]
     return collect(tuz(short_name), ctx.program)
 
 
@@ -767,54 +806,297 @@ def si_refactor(ctx):
     return rename_short_identifiers
 
 
+def _logical_ops(e):
+    """Número de operadores `&&`/`||` em `e`."""
+    return len(collect(tu(lambda n: [n] if isinstance(n, (And, Or)) else fail()), e))
+
+
 def cx_detect(ctx):
     def complex_condition(node, z):
         if not isinstance(node, CONTROL) or node.cond is None:
             fail()
-        ops = len(collect(tu(lambda n: [n] if isinstance(n, (And, Or)) else fail()), node.cond))
+        ops = _logical_ops(node.cond)
         if ops < COMPLEX_CONDITION_OPS:
             fail()
         return [Finding("CX", ctx.function_at(z), f"{ops} operadores lógicos: {short(node.cond)}",
-                        gap=ops - (COMPLEX_CONDITION_OPS - 1))]
+                        gap=ops - (COMPLEX_CONDITION_OPS - 1), line=node.line)]
     return collect(tuz(complex_condition), ctx.program)
 
 
-def dup_detect(ctx):
+# --- CX: Decompose Conditional (NOVO, 05/12/2026) ------------------------------------
+
+def _eager_safe(e):
+    """Avaliar `e` mais cedo do que no original não muda nada: não tem chamadas (efeitos) nem
+    nada que possa dar erro de execução (índices, divisões, restos, casts)."""
+    return not collect(tu(lambda n: [n] if isinstance(n, (Call, Index, Div, Mod, Cast)) else fail()), e)
+
+
+def _decompose(e, fresh):
+    """Parte a condição `e` em ([declarações `bool condN = ...;`], condição nova), com menos de
+    COMPLEX_CONDITION_OPS operadores em cada parte, ou None se não for seguro.
+
+    O curto-circuito manda: em `L && R` (ou `L || R`), `L` é sempre avaliado primeiro e uma
+    única vez, por isso passá-lo para uma declaração imediatamente antes do `if` não muda nada,
+    mesmo com chamadas. `R` só é avaliado às vezes (`i < n && v[i] > 0`): só se tira se for
+    `_eager_safe`."""
+    if _logical_ops(e) < COMPLEX_CONDITION_OPS:
+        return [], e
+    if not isinstance(e, (And, Or)):
+        return None                             # p.ex. `!(a && b && c)`: fica só reportado
+    left = _decompose(e.left, fresh)
+    if left is None:
+        return None
+    decls, l = left
+    if _logical_ops(l) > 0:
+        name = fresh()
+        decls = decls + [VarDecl("bool", name, l)]
+        l = Var(name)
+    r = e.right
+    if _logical_ops(r) + 1 >= COMPLEX_CONDITION_OPS:
+        if not _eager_safe(r):
+            return None
+        right = _decompose(r, fresh)
+        if right is None:
+            return None
+        decls = decls + right[0]
+        r = right[1]
+        if _logical_ops(r) > 0:
+            name = fresh()
+            decls = decls + [VarDecl("bool", name, r)]
+            r = Var(name)
+    return decls, type(e)(l, r)
+
+
+def cx_refactor(ctx):
+    """Decompose Conditional: `if (a && b && c && d) s` -> `bool cond1 = a && b && c;
+    if (cond1 && d) s`. Só em `if`: num `while`/`for` a condição volta a ser avaliada em cada
+    iteração, e a declaração antes do ciclo só seria avaliada uma vez. Em `bool`, porque os
+    operandos de `&&`/`||` só contam como verdadeiro/falso. Os nomes (`cond1`, ...) são
+    mecânicos, como os do Name the Constant."""
+    def split(s):
+        if not isinstance(s, If) or _logical_ops(s.cond) < COMPLEX_CONDITION_OPS:
+            return None
+        used = []
+
+        def fresh():
+            i = 1
+            while f"cond{i}" in ctx.names or f"cond{i}" in used:
+                i += 1
+            used.append(f"cond{i}")
+            return used[-1]
+        result = _decompose(s.cond, fresh)
+        if result is None:
+            return None
+        ctx.names.update(used)                  # só agora: se falhar, os nomes não se gastam
+        decls, cond = result
+        return decls + [If(cond, s.then, s.orelse, s.line)]
+
+    def decompose_conditional(node, z):
+        if isinstance(node, Block):
+            out, changed = [], False
+            for s in node.stmts:
+                new = split(s)
+                out.extend(new or [s])
+                changed = changed or new is not None
+            if changed:
+                return Block(out, node.line)
+        elif isinstance(node, If) and stmt_position(z) and not isinstance(parent(z), Block):
+            # corpo de if/while/for ou `else if`: as declarações precisam de um bloco
+            if (new := split(node)) is not None:
+                return Block(new)
+        fail()
+    return decompose_conditional
+
+
+# --- DUP: Duplicated Code e Extract Function (NOVO, 05/12/2026) ----------------------
+
+def _dup_groups(ctx):
+    """[(chave, [(função, bloco, índice)])]: janelas de DUPLICATE_WINDOW instruções seguidas
+    iguais, sem contar duas vezes ocorrências que se sobrepõem (entre si ou a um grupo anterior)."""
     k = DUPLICATE_WINDOW
 
     def windows(node, z):
         if not isinstance(node, Block):
             fail()
-        bid = id(node)
         fn = ctx.function_at(z)
-        return [(pretty(Block(node.stmts[i:i + k])), fn, bid, i)
+        return [(pretty(Block(node.stmts[i:i + k])), fn, node, i)
                 for i in range(len(node.stmts) - k + 1)]
 
-    seen = collect(tuz(windows), ctx.program)
     occurrences = {}
-    for key, fn, bid, i in seen:
-        occurrences.setdefault(key, []).append((fn, bid, i))
+    for key, fn, block, i in collect(tuz(windows), ctx.program):
+        occurrences.setdefault(key, []).append((fn, block, i))
 
-    covered, out = set(), []
+    covered, groups = set(), []
     for key, occs in occurrences.items():
         if len(occs) < 2:
             continue
-        # ignora ocorrências que se sobrepõem entre si ou a uma duplicação já reportada
         fresh, local_covered = [], set()
-        for fn, bid, i in occs:
-            span = {(bid, j) for j in range(i, i + k)}
+        for fn, block, i in occs:
+            span = {(id(block), j) for j in range(i, i + k)}
             if not (span & covered) and not (span & local_covered):
-                fresh.append((fn, bid, i))
+                fresh.append((fn, block, i))
                 local_covered |= span
         if len(fresh) < 2:
             continue
         covered |= local_covered
+        groups.append((key, fresh))
+    return groups
+
+
+def dup_detect(ctx):
+    out = []
+    for key, occs in _dup_groups(ctx):
         first = key.strip().splitlines()[1].strip()
+        lines = [block.stmts[i].line for _, block, i in occs]
+        where = ", ".join(str(n) for n in lines if n is not None)
         out.append(Finding(
-            "DUP", fresh[0][0],
-            f"{len(fresh)} ocorrências de {k} instruções a começar em `{first}`"
+            "DUP", occs[0][0],
+            f"{len(occs)} ocorrências de {DUPLICATE_WINDOW} instruções a começar em `{first}`"
+            + (f" (linhas {where})" if where else ""),
+            line=lines[0],
         ))
     return out
+
+
+SCALARS = ("int", "double", "char", "bool")
+
+
+def _decls_in(node):
+    return collect(tu(lambda n: [n] if isinstance(n, (VarDecl, ArrayDecl)) else fail()), node)
+
+
+def _names_in(stmts):
+    """(lidos, escritos, chamados, declarados) nas instruções `stmts` (também dentro dos
+    blocos interiores). O nome de uma função chamada não conta como leitura."""
+    def use(node, z):
+        match node:
+            case Var(name):
+                p = parent(z)
+                return [("call" if isinstance(p, Call) and p.function is node else "read", name)]
+            case Assign(name, _) | IndexAssign(name, _, _) | Read(name):
+                return [("write", name)]
+            case VarDecl(_, name, _) | ArrayDecl(_, name, _, _):
+                return [("decl", name)]
+        fail()
+    uses = collect(tuz(use), Block(stmts))
+    return tuple({n for k, n in uses if k == kind} for kind in ("read", "write", "call", "decl"))
+
+
+def _extend(occs):
+    """Estende as ocorrências enquanto as instruções seguintes forem iguais em todas (o grupo
+    foi encontrado com janelas de tamanho fixo). Devolve o comprimento final."""
+    n = DUPLICATE_WINDOW
+    while True:
+        nxt = [block.stmts[i + n] if i + n < len(block.stmts) else None for _, block, i in occs]
+        if any(s is None for s in nxt) or len({pretty(s) for s in nxt}) != 1:
+            return n
+        starts = sorted((id(block), i) for _, block, i in occs)
+        if any(b1 == b2 and i2 < i1 + n + 1 for (b1, i1), (b2, i2) in zip(starts, starts[1:])):
+            return n                            # deixariam de ser disjuntas
+        n += 1
+
+
+def _extraction_plan(ctx, occs):
+    """Como extrair as ocorrências `occs` para uma função, ou None se não for seguro:
+    (comprimento, parâmetros [(nome, tipo)], variável devolvida ou None, tipo devolvido).
+
+    Condições (conservadoras):
+      * nada de return/break/continue: mudariam de significado dentro da função nova;
+      * as variáveis locais que o código lê passam como parâmetros (por valor), por isso têm de
+        ser escalares (a linguagem não tem parâmetros array) e ter o mesmo tipo em todas as
+        ocorrências;
+      * no máximo uma variável local é escrita: passa a ser devolvida (`x = extracted1(x, ...)`);
+      * as globais e as funções usam-se diretamente (não podem estar escondidas por locais);
+      * o que o código declara não pode ser usado depois dele no mesmo bloco, nem ter o nome
+        de um parâmetro, de uma global, de uma função ou de outra declaração da função."""
+    n = _extend(occs)
+    _, block0, i0 = occs[0]
+    stmts = block0.stmts[i0:i0 + n]
+    if collect(tu(lambda x: [x] if isinstance(x, JUMPS) else fail()), Block(stmts)):
+        return None
+    reads, writes, called, declared = _names_in(stmts)
+    window_decls = Counter(d.name for d in _decls_in(Block(stmts)))
+    per_function = Counter(fn for fn, _, _ in occs)
+    plans = set()
+    for fn, block, i in occs:
+        f = ctx.functions.get(fn)
+        if f is None:
+            return None
+        env = ctx.envs[fn]
+        params = {p.name for p in f.params}
+        decls = Counter(d.name for d in _decls_in(f.body))
+        local = params | set(decls)
+        rest = block.stmts[i + n:]
+        after = set().union(*_names_in(rest)) if rest else set()
+        for d in declared:
+            if (d in params or d in ctx.globals or d in ctx.functions or d in after
+                    or decls[d] != per_function[fn] * window_decls[d]):
+                return None
+        if any(c in local or c not in ctx.functions for c in called):
+            return None
+        args, ret = [], None
+        for name in sorted((reads | writes) - declared):
+            if name in local:
+                if env.get(name) not in SCALARS:
+                    return None
+                args.append((name, env[name]))
+                if name in writes:
+                    if ret is not None:
+                        return None             # duas variáveis locais escritas
+                    ret = name
+            elif name not in ctx.globals:
+                return None
+        plans.add((tuple(args), ret, env[ret] if ret else "void"))
+    if len(plans) != 1:
+        return None                             # as ocorrências não se extraem da mesma forma
+    args, ret, ret_type = plans.pop()
+    return n, list(args), ret, ret_type
+
+
+def ef_refactor(ctx):
+    """Extract Function sobre o código duplicado (DUP): as instruções repetidas passam para
+    `void extracted1(...)` (ou `T extracted1(...)` se escreverem numa variável local, que é
+    devolvida) e cada ocorrência passa a ser uma chamada. A função nova fica antes da primeira
+    função que a usa. O nome é mecânico, como o do Name the Constant (`rename_identifier`)."""
+    def extract_function(node, z):
+        if not isinstance(node, Program):
+            fail()
+        local = Context(node)                   # o programa pode já ter mudado nesta ronda
+        for _, occs in _dup_groups(local):
+            plan = _extraction_plan(local, occs)
+            if plan is not None:
+                break
+        else:
+            fail()
+        n, args, ret, ret_type = plan
+        ctx.names |= local.names
+        name = ctx.fresh("extracted")           # extracted1, extracted2, ...
+        _, block0, i0 = occs[0]
+        body = copy.deepcopy(block0.stmts[i0:i0 + n]) + ([Return(Var(ret))] if ret else [])
+        new_fn = FuncDef(ret_type, name, [Param(t, a) for a, t in args], Block(body))
+
+        def call():
+            c = Call(Var(name), [Var(a) for a, _ in args])
+            return Assign(ret, c) if ret else CallStmt(c)
+
+        targets = {}
+        for _, block, i in occs:
+            targets.setdefault(id(block), []).append(i)
+
+        def replace_occurrences(b):
+            if not isinstance(b, Block) or id(b) not in targets:
+                fail()
+            out, j = [], 0
+            for i in sorted(targets[id(b)]):
+                out += b.stmts[j:i] + [call()]
+                j = i + n
+            return Block(out + b.stmts[j:], b.line)
+
+        new = apply_tp(full_tdTP, try_tp(tp(replace_occurrences)), node)
+        users = {fn for fn, _, _ in occs}
+        first = min(k for k, d in enumerate(new.decls) if isinstance(d, FuncDef) and d.name in users)
+        return Program(new.decls[:first] + [new_fn] + new.decls[first:])
+    return extract_function
 
 
 # ===================================================================== Catálogo
@@ -849,9 +1131,10 @@ SMELLS = [
           cost_per_gap=2, gap_unit="repetição"),
     Smell("SI", "Short Identifier", "Estruturais", 2, si_detect, si_refactor, opt_in=True,
           sonar="S117"),
-    Smell("CX", "Complex Conditional", "Estruturais", 5, cx_detect, sonar="S1067",
-          cost_per_gap=1, gap_unit="operador a mais"),
-    Smell("DUP", "Duplicated Code", "Estruturais", 15, dup_detect, sonar="S4144"),
+    Smell("CX", "Complex Conditional", "Estruturais", 5, cx_detect, cx_refactor, opt_in=True,
+          sonar="S1067", cost_per_gap=1, gap_unit="operador a mais"),
+    Smell("DUP", "Duplicated Code", "Estruturais", 15, dup_detect, ef_refactor, opt_in=True,
+          sonar="S4144"),
 ]
 BY_CODE = {s.code: s for s in SMELLS}
 
@@ -886,7 +1169,8 @@ def refactor(prog, codes=None, readability=False, max_rounds=10):
     ativam-se umas às outras), repetido até ao ponto fixo (o contexto de tipos é
     recalculado em cada ronda). Por omissão, os 8 automáticos (os 7 injetáveis, cujas
     injeções desfaz, e o NB);
-    `readability=True` junta o Rename (SI) e o Name the Constant (MN); `codes` escolhe
+    `readability=True` junta os opcionais: Rename (SI), Name the Constant (MN), Decompose
+    Conditional (CX) e Extract Function (DUP); `codes` escolhe
     smells à mão."""
     for _ in range(max_rounds):
         ctx = Context(prog)

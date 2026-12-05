@@ -5,7 +5,7 @@ Para que serve: validar os refactorings. Um refactoring não pode mudar o compor
 original, o injetado e o refatorado e comparar o que cada um imprime (`same_behaviour`).
 
 Semântica (a spec manda seguir a de C; as escolhas onde a spec não diz nada estão marcadas
-com [escolha] e documentadas no plano, §7.1):
+com [escolha] e documentadas no relatório, §7.2):
   * `int` tem 32 bits com sinal e dá a volta no overflow [escolha: em C é indefinido];
   * `/` entre inteiros trunca para zero (`-7 / 2 == -3`) e `%` tem o sinal do dividendo
     (`-7 % 2 == -1`); dividir por zero é um erro de execução;
@@ -17,6 +17,10 @@ com [escolha] e documentadas no plano, §7.1):
   * `read(x)` lê o próximo "token" (palavra separada por espaços) do input e converte-o
     para o tipo de `x`; sem input suficiente é um erro de execução;
   * há um limite de passos, para um programa que não acaba não bloquear os testes.
+
+ALTERADO (05/12/2026): antes de executar, `run` verifica os tipos e as regras semânticas da
+spec (`typecheck.check`). Um programa mal tipado já não corre: dá `SDVMTypeError`, com a
+lista dos erros e as linhas, mesmo que o erro esteja num sítio que nunca seria executado.
 """
 
 import math
@@ -24,12 +28,17 @@ import sys
 from dataclasses import dataclass, field
 
 from ast_sdvm import *
+from typecheck import check
 
 INT_MIN, INT_MAX = -(2 ** 31), 2 ** 31 - 1
 
 
 class SDVMRuntimeError(Exception):
     """Erro de execução do programa SDVM (divisão por zero, índice fora do array, ...)."""
+
+
+class SDVMTypeError(SDVMRuntimeError):
+    """O programa não passa na verificação de tipos (não chega a ser executado)."""
 
 
 class StepLimitExceeded(SDVMRuntimeError):
@@ -407,8 +416,12 @@ class Interpreter:
 
 
 def run(prog, stdin="", max_steps=1_000_000):
-    """Executa o programa e devolve um `Result` (output, exit_code).
-    Lança `SDVMRuntimeError` se o programa falhar a meio."""
+    """Verifica os tipos, executa o programa e devolve um `Result` (output, exit_code).
+    Lança `SDVMTypeError` se o programa estiver mal tipado e `SDVMRuntimeError` se
+    falhar a meio."""
+    errors = check(prog)
+    if errors:
+        raise SDVMTypeError("\n".join(errors))
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20_000))
     return Interpreter(prog, stdin, max_steps).run()
 

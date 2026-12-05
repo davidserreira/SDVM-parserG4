@@ -1,6 +1,6 @@
 """Extensões ao pyztrategic para a AST SDVM (sem alterar a biblioteca).
 
-Problemas do pyztrategic com esta AST (verificados com testes, ver plano §1):
+Problemas do pyztrategic com esta AST (verificados com testes, ver relatório §3.2):
   * `noPrimitive(None)` é True, por isso `None` (campos opcionais: `orelse`, `init`,
     `cond`, `update`) é tratado como ramo e `tup(None)` rebenta. -> `to_sdvm_zipper`.
   * `adhocTP`/`adhocTU` apanham `AttributeError`/`ValueError`/`TypeError`: um bug

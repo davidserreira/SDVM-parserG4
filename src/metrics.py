@@ -1,4 +1,4 @@
-"""Métricas de código fonte e Technical Debt (ver plano §4 e §5).
+"""Métricas de código fonte e Technical Debt (ver relatório §6).
 
 Métricas por função e por programa (todas calculadas com estratégias TU sobre a AST):
   * LOC (linhas físicas do ficheiro original) e NCLOC (linhas não vazias do código
@@ -21,7 +21,7 @@ from pretty_printer import BINARY, UNARY, pretty
 from smells import SMELLS, Finding, cost_label, detect, finding_cost, ncloc, nesting_depths
 from strategies_ext import collect, fail, parent, tu, tuz
 
-# --------------------------------------------------------------------- TD (plano §4)
+# --------------------------------------------------------------------- TD (relatório §6.2 e §6.3)
 
 # Complexidade: como a regra S1541 do SonarQube ("linear with offset"), uma função com
 # CC > 10 custa 10 min + 1 min por cada ponto acima de 10.
@@ -62,7 +62,7 @@ def cyclomatic(f):
 # --------------------------------------------------------------------- Halstead
 
 def halstead_tokens(node):
-    """Operadores e operandos (definição adotada, documentada no plano):
+    """Operadores e operandos (definição adotada, documentada no relatório, §6.1):
     operadores = símbolos de operação, `=`, `[]`, chamadas (`nome()`), casts e
     palavras-chave das instruções; operandos = identificadores e literais."""
     def tok(n, z):
@@ -259,8 +259,10 @@ def format_report(r):
                 lines.append(f"  {s.code:<4}{s.name} x{len(fs)} = {sum(map(finding_cost, fs))} min "
                              f"({cost_label(s)}{rule})")
                 for f in fs:
+                    # ALTERADO (05/12/2026): também a linha, agora que o parser a guarda
+                    line = f"linha {f.line:<4}" if f.line is not None else " " * 10
                     where = f"[{f.function}] " if f.function else ""
-                    lines.append(f"        {where}{f.detail}")
+                    lines.append(f"        {line}{where}{f.detail}")
     else:
         lines.append("Smells: nenhum")
     lines.append("")

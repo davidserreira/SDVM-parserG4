@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 type Type = Literal["int", "double", "char", "bool"]
@@ -26,6 +26,16 @@ type Stmt = (
 )
 
 type Decl = VarDecl | ArrayDecl | FuncDef
+
+
+# NOVO (05/12/2026): as instruções e as funções guardam a linha onde começam no texto,
+# para os findings dizerem "linha 12" e não só a função. É o último campo, tem valor por
+# omissão (os nós criados pelos refactorings e injeções ficam sem linha) e não entra na
+# igualdade (`parse(pretty(p)) == p` continua a valer, embora as linhas mudem). Tem de ser
+# um campo normal e não `kw_only`: o zipper da pyztrategic reconstrói cada nó com
+# `type(node)(*filhos)`, por isso o campo também passa pela travessia, como folha.
+def _line():
+    return field(default=None, compare=False, repr=False)
 type ForInit = VarDecl | ArrayDecl | Assign | IndexAssign
 type ForUpdate = Exp | Assign | IndexAssign
 
@@ -160,6 +170,7 @@ class VarDecl:              # type IDENTIFIER variable_initializer
     var_type: Type
     name: str
     init: Exp | None
+    line: int | None = _line()
 
 @dataclass
 class ArrayDecl:            # type IDENTIFIER "[" INTEGER "]" array_declaration_initializer
@@ -167,6 +178,7 @@ class ArrayDecl:            # type IDENTIFIER "[" INTEGER "]" array_declaration_
     name: str
     size: int
     init: list[Exp] | None  # None: sem inicializador; []: "= {}"
+    line: int | None = _line()
 
 
 # --------------------------------------------------------------------- Instruções
@@ -175,27 +187,32 @@ class ArrayDecl:            # type IDENTIFIER "[" INTEGER "]" array_declaration_
 class Assign:               # IDENTIFIER "=" expression
     name: str
     value: Exp
+    line: int | None = _line()
 
 @dataclass
 class IndexAssign:          # IDENTIFIER "[" expression "]" "=" expression
     name: str
     index: Exp
     value: Exp
+    line: int | None = _line()
 
 @dataclass
 class Block:                # "{" statement_list "}"
     stmts: list[Stmt]
+    line: int | None = _line()
 
 @dataclass
 class If:                   # "if" "(" expression ")" statement else_clause
     cond: Exp
     then: Stmt
     orelse: Stmt | None
+    line: int | None = _line()
 
 @dataclass
 class While:
     cond: Exp
     body: Stmt
+    line: int | None = _line()
 
 @dataclass
 class For:                  # as três partes são opcionais
@@ -203,30 +220,35 @@ class For:                  # as três partes são opcionais
     cond: Exp | None
     update: ForUpdate | None
     body: Stmt
+    line: int | None = _line()
 
 @dataclass
 class Return:               # a gramática obriga a ter expressão: não há `return;`
     value: Exp
+    line: int | None = _line()
 
 @dataclass
 class Print:
     value: Exp
+    line: int | None = _line()
 
 @dataclass
 class Read:                 # "read" "(" IDENTIFIER ")" ";"
     name: str
+    line: int | None = _line()
 
 @dataclass
 class Break:
-    pass
+    line: int | None = _line()
 
 @dataclass
 class Continue:
-    pass
+    line: int | None = _line()
 
 @dataclass
 class CallStmt:             # function_call ";"
     call: Call
+    line: int | None = _line()
 
 
 # --------------------------------------------------------------------- Programa
@@ -242,6 +264,7 @@ class FuncDef:
     name: str
     params: list[Param]
     body: Block
+    line: int | None = _line()
 
 @dataclass
 class Program:              # program -> declaration_list

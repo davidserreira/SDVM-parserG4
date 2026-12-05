@@ -13,7 +13,8 @@ Uso (a partir de src, com o venv ativo):
   python main.py --verify [--inject N] [--seed S] [--stdin "1 2"] [--readability] <ficheiro>
                                                confirma que original / injetado / refatorado
                                                imprimem o mesmo
-  python main.py --refactor --readability <f>  junta o Rename (SI) e o Name the Constant (MN)
+  python main.py --refactor --readability <f>  junta os refactorings opcionais: Rename (SI), Name the
+                                               Constant (MN), Decompose Conditional (CX), Extract Function (DUP)
   python main.py --analyze --salary 48000 <f>  TD em euros com outro salário bruto anual
 """
 
@@ -25,7 +26,7 @@ from pathlib import Path
 
 from parsy import ParseError
 
-from interpreter import SDVMRuntimeError, outcome, run
+from interpreter import SDVMRuntimeError, SDVMTypeError, outcome, run
 from metrics import ANNUAL_GROSS_SALARY, analyze, format_report
 from parser_sdvm import program
 from pretty_printer import pretty
@@ -45,7 +46,8 @@ def show(node, indent=0):
         return pad + repr(node)
 
     name = type(node).__name__
-    values = [(f.name, getattr(node, f.name)) for f in fields(node)]
+    # a linha (`line`) não faz parte da estrutura: não se mostra
+    values = [(f.name, getattr(node, f.name)) for f in fields(node) if f.name != "line"]
 
     # Nós sem filhos ficam numa linha só: Var('x'), IntLit(3), Break
     if all(not is_dataclass(v) and not isinstance(v, list) for _, v in values):
@@ -145,6 +147,9 @@ def run_program(ast, stdin):
     """Executa e mostra o output. Devolve True se o programa correu até ao fim."""
     try:
         result = run(ast, stdin)
+    except SDVMTypeError as e:
+        print(f"erros de tipos (o programa não foi executado):\n{e}")
+        return False
     except SDVMRuntimeError as e:
         print(f"erro de execução: {e}")
         return False
@@ -188,7 +193,8 @@ def main(argv):
     mode.add_argument("--verify", action="store_true", help="confirma que o comportamento se mantém")
     ap.add_argument("--stdin", default="", help="input do programa (palavras separadas por espaços)")
     ap.add_argument("--readability", action="store_true",
-                    help="com --refactor/--compare/--verify: junta o Rename (SI) e o Name the Constant (MN)")
+                    help="com --refactor/--compare/--verify: junta o Rename (SI), o Name the Constant (MN), "
+                         "o Decompose Conditional (CX) e o Extract Function (DUP)")
     ap.add_argument("--inject", type=int, metavar="N", help="injeta N smells aleatórios")
     ap.add_argument("--seed", type=int, default=0, help="semente da injeção (reprodutível)")
     ap.add_argument("--salary", type=float, default=ANNUAL_GROSS_SALARY, metavar="EUR",
