@@ -17,7 +17,7 @@ import experiments                                         # noqa: E402
 from ast_sdvm import *                                     # noqa: E402
 from experiments import INPUTS                             # noqa: E402
 from interpreter import (                                   # noqa: E402
-    SDVMRuntimeError, StepLimitExceeded, outcome, run, same_behaviour,
+    Interpreter as SDVMInterpreter, SDVMRuntimeError, SDVMTypeError, StepLimitExceeded, outcome, run, same_behaviour,
 )
 from main import main as cli_main                          # noqa: E402
 from metrics import (                                       # noqa: E402
@@ -32,6 +32,7 @@ from smells import (                                        # noqa: E402
 from strategies_ext import (                                # noqa: E402
     WorkerError, collect, fail, once_randomTP, to_sdvm_zipper, tp, tu,
 )
+from typecheck import check                                 # noqa: E402
 
 EXAMPLES = sorted(p for p in (ROOT / "spec" / "examples").iterdir() if p.is_file())
 AUTO = {"RB", "CI", "DC", "IB", "RA", "SA", "UV"}
@@ -381,15 +382,22 @@ class Interpreter(unittest.TestCase):
         for src in ("int main() { print(1 / 0); return 0; }",
                     "int main() { int a[2]; print(a[2]); return 0; }",
                     "int main() { int n; read(n); return 0; }",
-                    # break/continue fora de um ciclo (não podem escapar como exceção interna)
-                    "int main() { break; return 0; }",
-                    "int main() { continue; return 0; }",
-                    # ... nem atravessar uma chamada e interromper o ciclo de quem chamou
-                    "void g() { break; } int main() { while (true) { g(); } return 0; }",
                     # converter infinito para int (em C é indefinido)
                     "int main() { double x = 1.0e308; print((int) (x * 10.0)); return 0; }"):
             with self.subTest(src), self.assertRaises(SDVMRuntimeError):
                 run(parse(src))
+
+    def test_break_outside_a_loop_is_also_stopped_at_run_time(self):
+        # a verificação de tipos já os rejeita; sem ela (Interpreter direto), o interpretador
+        # também não deixa a exceção interna escapar, nem atravessar uma chamada
+        for src in ("int main() { break; return 0; }",
+                    "int main() { continue; return 0; }",
+                    "void g() { break; } int main() { while (true) { g(); } return 0; }"):
+            with self.subTest(src):
+                with self.assertRaises(SDVMTypeError):
+                    run(parse(src))
+                with self.assertRaises(SDVMRuntimeError):
+                    SDVMInterpreter(parse(src)).run()
 
     def test_step_limit_stops_infinite_loops(self):
         with self.assertRaises(StepLimitExceeded):
@@ -519,6 +527,191 @@ class HandwrittenExamples(unittest.TestCase):
                 self.assertEqual(outcome(ast)[0], "ok")
                 self.assertTrue(same_behaviour(ast, refactor(ast)))
                 self.assertTrue(same_behaviour(ast, refactor(ast, readability=True)))
+
+
+class LineNumbers(unittest.TestCase):
+    """Os findings dizem a linha (o parser guarda-a nas instruções e nas funções)."""
+
+    def test_findings_point_to_the_right_line(self):
+        found = {(f.code, f.line) for f in detect(experiments.load(ROOT / "examples" / "statistics.sdvm"))}
+        for expected in (("RB", 8), ("CI", 19), ("UV", 17), ("DC", 26), ("RA", 32), ("SA", 33),
+                         ("IB", 40), ("RB", 48)):
+            self.assertIn(expected, found)
+        found = {(f.code, f.line) for f in detect(experiments.load(ROOT / "examples" / "inventory.sdvm"))}
+        for expected in (("LP", 9), ("DN", 31), ("GM", 57), ("SI", 49), ("MS", 37), ("DUP", 57)):
+            self.assertIn(expected, found)
+
+    def test_every_finding_has_a_line(self):
+        for path in EXAMPLES + experiments.OUR_EXAMPLES:
+            with self.subTest(path.name):
+                self.assertTrue(all(f.line is not None for f in detect(experiments.load(path))))
+
+    def test_lines_do_not_change_equality(self):
+        a = parse("int main() { print(1); return 0; }")
+        b = parse("\n\n// comentário\nint main() {\n    print(1);\n\n    return 0;\n}")
+        self.assertEqual(a, b)
+        self.assertEqual((a.decls[0].line, b.decls[0].line), (1, 4))
+        self.assertEqual([s.line for s in b.decls[0].body.stmts], [5, 7])
+
+
+class TypeCheck(unittest.TestCase):
+    """typecheck.py: as regras semânticas da spec (secção 3) e os tipos, como em C."""
+
+    def test_examples_and_their_transformations_are_well_typed(self):
+        for path in EXAMPLES + experiments.OUR_EXAMPLES:
+            ast = experiments.load(path)
+            with self.subTest(path.name):
+                self.assertEqual(check(ast), [])
+                for seed in range(3):
+                    smelly, _ = inject(ast, 6, random.Random(seed))
+                    self.assertEqual(check(smelly), [])
+                    self.assertEqual(check(refactor(smelly, readability=True)), [])
+
+    def test_errors_with_their_line(self):
+        cases = {
+            "int a[0]; int main() { return 0; }": "linha 1: o array 'a' tem tamanho 0",
+            "void v() { return 1; } int main() { return 0; }": "return com valor na função void",
+            "int main() { break; return 0; }": "break fora de um ciclo",
+            'int main() {\n int x = "abc";\n return 0; }': "linha 2: o valor inicial de 'x' é um texto",
+            "int main() { int v[2] = {1, 2, 3}; return 0; }": "tem 3 elementos para tamanho 2",
+            "int main() { int v[2]; v = 3; return 0; }": "não se pode atribuir a um array de int",
+            "int main() { int v[2]; print(v); return 0; }": "não se pode imprimir um array",
+            "int main() { int v[2]; print(v[1.5]); return 0; }": "o índice é double",
+            "int main() { print(2.5 % 2); return 0; }": "um operando de % é double",
+            "int main() { if (false) { print(y); } return 0; }": "variável não declarada: 'y'",
+            "int main() { print(g(1)); return 0; } int g(int k) { return k; }": "definida mais abaixo",
+            "int f(int a) { return a; } int main() { print(f()); return 0; }": "recebe 1 argumento(s), não 0",
+            "void v() { } int main() { int x = v(); return 0; }": "o resultado de uma função void",
+            "int main() { int x = 1; int x = 2; return 0; }": "'x' já foi declarada neste âmbito",
+            "int main() { int x = 1; read(main); return 0; }": "'main' é uma função",
+            'int main() { print(1 > "a"); return 0; }': "um operando é um texto",
+            "int main() { int x = 1; x[0] = 2; return 0; }": "'x' não é um array",
+            "int main() { int x = 1; print(x[0]); return 0; }": "só se indexam arrays",
+            "int main() { int v[2]; read(v); return 0; }": "read só lê variáveis escalares",
+            "int main() { print(1(2)); return 0; }": "só se podem chamar funções pelo nome",
+            "int f() { return 1; } int f = 2; int main() { return 0; }": "já é o nome de uma função",
+            "int f() { return 1; } int f() { return 2; } int main() { return 0; }": "'f' já foi declarado",
+        }
+        for src, message in cases.items():
+            with self.subTest(src):
+                self.assertTrue(any(message in e for e in check(parse(src))), check(parse(src)))
+
+    def test_shadowing_and_scopes_are_fine(self):
+        src = """int x = 1;
+                 int f(int x) { return x; }
+                 int main() { int x = 2; { int x = 3; print(x); }
+                              for (int i = 0; i < 2; i = i + 1) { int i = 5; print(i); }
+                              int v[3]; for (int k = 0; k < 3; k + 1) { v[k] = k; break; }
+                              if (x > 0) { int y = 1; } else { int y = 2; } return 0; }"""
+        self.assertEqual(check(parse(src)), [])
+
+    def test_ill_typed_programs_do_not_run(self):
+        # o erro está num ramo que nunca corre: antes o programa corria, agora nem começa
+        src = 'int main() { print(1); if (false) { int x = "abc"; } return 0; }'
+        with self.assertRaises(SDVMTypeError):
+            run(parse(src))
+        self.assertEqual(outcome(parse(src)), ("erro", "SDVMTypeError", None))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = cli_main(["--run", str(ROOT / "examples" / "invalid" / "type_errors.sdvm")])
+        self.assertEqual(rc, 1)
+        self.assertIn("erros de tipos (o programa não foi executado)", out.getvalue())
+        self.assertIn("linha 17: break fora de um ciclo", out.getvalue())
+
+
+class DecomposeConditional(unittest.TestCase):
+    """CX: `bool condN = ...;` antes do if (só com `--readability`)."""
+
+    @staticmethod
+    def decomposed(src):
+        return pretty(refactor(parse(src), codes={"CX"}))
+
+    def test_left_operand_is_named(self):
+        src = """int main() { int a = 1; int b = 2; int c = 3; int d = 4;
+                 if (a > 0 && b > 0 && c > 0 && d > 0) { print(1); } return 0; }"""
+        out = self.decomposed(src)
+        self.assertIn("bool cond1 = a > 0 && b > 0 && c > 0;", out)
+        self.assertIn("if (cond1 && d > 0) {", out)
+        self.assertNotIn("CX", codes(out))
+        self.assertTrue(same_behaviour(parse(src), parse(out)))
+
+    def test_short_circuit_is_respected(self):
+        # `v[i]` só pode ser lido se `i < 4`: o operando direito não sai do curto-circuito
+        src = """int v[4]; int main() { int i = 9; int g = 0;
+                 if (g > 0 || i < 4 && v[i] > 0 && v[i] < 9) { print(1); } return 0; }"""
+        self.assertEqual(refactor(parse(src), codes={"CX"}), parse(src))
+        # ... mas um operando direito sem índices, divisões nem chamadas pode sair
+        out = self.decomposed("""int f() { print(7); return 1; } int main() { int n = 3;
+                 if (f() > 0 || n > 1 && n > 2 && n < 9) { print(1); } return 0; }""")
+        self.assertIn("bool cond1 = n > 1 && n > 2 && n < 9;", out)
+        self.assertIn("if (f() > 0 || cond1) {", out)
+
+    def test_negated_conditions_are_only_reported(self):
+        src = "int main() { int a = 1; if (!(a > 0 && a < 9 && a != 2 && a != 3)) { print(1); } return 0; }"
+        self.assertEqual(refactor(parse(src), codes={"CX"}), parse(src))
+
+    def test_loops_are_only_reported(self):
+        # num ciclo a condição é avaliada em cada iteração: não pode passar para antes
+        src = "int main() { int i = 0; while (i < 9 && i != 3 && i != 5 && i != 7) { i = i + 1; } return 0; }"
+        self.assertEqual(refactor(parse(src), codes={"CX"}), parse(src))
+        self.assertIn("CX", codes(src))
+
+    def test_else_if_gets_a_block(self):
+        src = """int main() { int a = 1;
+                 if (a == 0) { print(0); } else if (a > 0 && a < 5 && a != 2 && a != 3) { print(1); }
+                 return 0; }"""
+        out = self.decomposed(src)
+        self.assertIn("} else {\n        bool cond1 =", out)
+        self.assertEqual(parse(pretty(parse(out))), parse(out))
+        self.assertTrue(same_behaviour(parse(src), parse(out)))
+
+
+class ExtractFunction(unittest.TestCase):
+    """DUP: as instruções repetidas passam para uma função nova (só com `--readability`)."""
+
+    @staticmethod
+    def extracted(src):
+        return pretty(refactor(parse(src), codes={"DUP"}))
+
+    def test_globals_only_gives_a_void_function(self):
+        ast = experiments.load(ROOT / "examples" / "inventory.sdvm")
+        new = refactor(ast, codes={"DUP"})
+        out = pretty(new)
+        self.assertIn("void extracted1() {", out)
+        self.assertEqual(out.count("extracted1();"), 2)
+        self.assertNotIn("DUP", {f.code for f in detect(new)})
+        self.assertTrue(same_behaviour(ast, new))
+        self.assertEqual(check(new), [])
+
+    def test_read_locals_become_parameters_and_one_written_local_is_returned(self):
+        src = """int g = 0; int main() { int n = 4; int s = 0;
+                 s = s + n; s = s * 2; print(s); g = g + 1;
+                 s = s + n; s = s * 2; print(s); g = g + 1;
+                 print(g); return 0; }"""
+        out = self.extracted(src)
+        self.assertIn("int extracted1(int n, int s) {", out)     # as 4 instruções, não só 3
+        self.assertIn("g = g + 1;\n    return s;\n}", out)
+        self.assertEqual(out.count("s = extracted1(n, s);"), 2)
+        self.assertTrue(same_behaviour(parse(src), parse(out)))
+
+    def test_unsafe_duplicates_are_only_reported(self):
+        for src in (
+            # duas variáveis locais escritas (não há passagem por referência)
+            "int main() { int i = 0; int n = 0; i = i + 1; n = n + 1; print(n); "
+            "i = i + 1; n = n + 1; print(n); return 0; }",
+            # um return no meio mudaria de significado dentro da função nova
+            "int f(int x) { print(x); x = x + 1; if (x > 5) return x; "
+            "print(x); x = x + 1; if (x > 5) return x; return 0; } int main() { return f(1); }",
+            # um array local não pode ser parâmetro
+            "int main() { int v[2]; v[0] = 1; print(v[0]); print(v[1]); "
+            "v[0] = 1; print(v[0]); print(v[1]); return 0; }",
+            # a variável declarada no código repetido é usada depois dele
+            "int main() { int a = 1; if (a > 0) { int t = 1; print(t); print(t); print(t + 1); } "
+            "else { int t = 1; print(t); print(t); print(t + 2); } return 0; }",
+        ):
+            with self.subTest(src):
+                self.assertIn("DUP", codes(src))
+                self.assertEqual(refactor(parse(src), codes={"DUP"}), parse(src))
 
 
 class Experiments(unittest.TestCase):

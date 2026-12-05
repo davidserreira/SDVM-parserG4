@@ -15,21 +15,22 @@ Entrega: 14/12/2026
 Desenvolvemos em Python 3.12 uma ferramenta de manutenção para a linguagem SDVM, a linguagem do tipo C definida pela
 turma. A ferramenta inclui:
 
-- parser e AST;
+- parser e AST, com a linha de cada instrução;
 - um catálogo de **17 smells** com os respetivos refactorings;
-- a **eliminação automática** de 8 desses smells;
+- a **eliminação automática** de 8 desses smells, e mais **4 refactorings opcionais** (Rename, Name the Constant,
+  Decompose Conditional e Extract Function);
 - a **injeção aleatória e reprodutível** de 7, com um `once_randomTP` que implementámos sobre a `pyztrategic`;
 - **métricas** de código (LOC, NCLOC, ifs, ciclos, complexidade ciclomática, aninhamento, Halstead, número de smells);
 - o cálculo do **Technical Debt** segundo o modelo do SonarQube: o custo de eliminar cada smell é o tempo de
   remediação da regra equivalente do SonarQube, e o TD é dado em minutos e em **euros** (o custo, para a empresa, do
   tempo de um engenheiro de software em Portugal).
 
-Escrevemos também um **mini-interpretador** com a semântica de C, para verificar que os refactorings não mudam o
-comportamento dos programas.
+Escrevemos também uma **verificação de tipos** com as regras semânticas de C que a spec pede, e um
+**mini-interpretador** com a semântica de C, para verificar que os refactorings não mudam o comportamento dos programas.
 
 Nas experiências injetámos smells nos 15 programas de exemplo da turma, com 10 seeds e 6 níveis de injeção (900
 casos). O refactoring desfez sempre exatamente a injeção, e as três versões de cada programa (original, injetada e
-refatorada) imprimiram sempre o mesmo.
+refatorada) imprimiram sempre o mesmo e passaram sempre na verificação de tipos.
 
 Por fim, analisámos o código do próprio projeto com o SonarQube. O quality gate passou de ERROR para OK: ficaram
 0 issues e a cobertura subiu para 95,9%.
@@ -66,7 +67,7 @@ validar as outras.
 | ↳ indicação da aula: quanto ganha um engenheiro de software em Portugal e quanto custa à empresa | §6.3 | `metrics.hourly_cost`, `--salary` |
 | Métricas de código fonte (LOCs, ifs, complexidade ciclomática, nº de smells, TD, …) | §6.1 | `metrics.py` |
 | Usar o SonarQube no código fonte do projeto | §9 | `sonar-project.properties`, `.coveragerc` |
-| *(nosso)* Verificar que o comportamento se mantém | §7 | `interpreter.py`, `tests/test_sdvm.py` |
+| *(nosso)* Verificar que o comportamento se mantém | §7 | `interpreter.py`, `typecheck.py`, `tests/test_sdvm.py` |
 | *(nosso)* Experiências reprodutíveis | §8 | `experiments.py`, `examples/` |
 
 A base teórica são os slides da UC: CodeSmells, ProgramRefactoring, TechnicalDebt, SoftwareMetrics e
@@ -80,8 +81,8 @@ verificado pelos testes e pelo interpretador (§7) e é medido nas experiências
 ## 2. A linguagem SDVM: parser e AST
 
 A spec (gramática BNF e 15 programas de exemplo) é da turma: repositório
-[sooraia/SDVM-lang](https://github.com/sooraia/SDVM-lang), incluído como submódulo em `spec/` e nunca editado. As
-extensões do grupo iriam para `extensions/GRAMMAR-EXT.md`, mas não foi preciso nenhuma.
+[sooraia/SDVM-lang](https://github.com/sooraia/SDVM-lang), incluído como submódulo em `spec/` e nunca editado. Não
+precisámos de nenhuma extensão à gramática.
 
 **A linguagem tem:**
 
@@ -97,8 +98,8 @@ extensões do grupo iriam para `extensions/GRAMMAR-EXT.md`, mas não foi preciso
 
 | Componente | Descrição |
 | :--- | :--- |
-| **Parser** (`parser_sdvm.py`) | Combinadores `parsy`: uma definição por produção da BNF, com a precedência em camadas, como na gramática. Reconhece os 15 exemplos da spec. |
-| **AST** (`ast_sdvm.py`) | 42 `dataclass`es: 5 literais, `Var`, `Index`, `Call`, `Cast`, 3 operadores unários, 13 binários, 14 instruções, `Param`, `FuncDef` e `Program`. Com dataclasses, a igualdade (`==`) é estrutural, e é com ela que se testa `refactor(inject(p)) == p`. A `pyztrategic` também consegue reconstruir os nós de forma genérica, com `type(node)(*children)`. |
+| **Parser** (`parser_sdvm.py`) | Combinadores `parsy`: uma definição por produção da BNF, com a precedência em camadas, como na gramática. Reconhece os 15 exemplos da spec. Guarda em cada instrução e em cada função a linha onde começa (`line_info` do `parsy`). |
+| **AST** (`ast_sdvm.py`) | 42 `dataclass`es: 5 literais, `Var`, `Index`, `Call`, `Cast`, 3 operadores unários, 13 binários, 14 instruções, `Param`, `FuncDef` e `Program`. Com dataclasses, a igualdade (`==`) é estrutural, e é com ela que se testa `refactor(inject(p)) == p`. A `pyztrategic` também consegue reconstruir os nós de forma genérica, com `type(node)(*children)`. A linha (`line`) é o último campo das instruções e de `FuncDef`: tem valor por omissão (os nós criados pelas transformações não a têm) e não entra na igualdade. Não pode ser só *keyword*, porque o zipper reconstrói os nós com todos os campos por ordem. |
 | **Pretty-printer** (`pretty_printer.py`) | Escreve só os parênteses necessários (pela precedência) e acrescenta chavetas para evitar o *dangling else*. Garante `parse(pretty(p)) == p` (testado nos 15 exemplos). Serve também de *common layout* para medir NCLOC (§6.1). |
 
 ## 3. Arquitetura e programação estratégica
@@ -111,7 +112,7 @@ extensões do grupo iriam para `extensions/GRAMMAR-EXT.md`, mas não foi preciso
                └─────────────┘           ├── smells.refactor  (innermost)       ├──► metrics: métricas, TD
                                          ├── smells.inject    (once_randomTP) ──┘
                                          ├── pretty_printer ──► código SDVM
-                                         └── interpreter    ──► output (para comparar versões)
+                                         └── typecheck ──► interpreter ──► output (para comparar versões)
 ```
 
 | Módulo | Responsabilidade |
@@ -121,7 +122,8 @@ extensões do grupo iriam para `extensions/GRAMMAR-EXT.md`, mas não foi preciso
 | `analysis.py` | `Context`: globais, funções, **tipos das expressões**, `is_pure` (expressão sem chamadas) e geração de nomes novos |
 | `smells.py` | O catálogo: cada smell tem `detect` (TU), `refactor` (TP) e, se for injetável, `inject` (TP aleatória) |
 | `metrics.py` | Métricas, Halstead, Technical Debt e o relatório em texto |
-| `interpreter.py` | Mini-interpretador com a semântica de C |
+| `typecheck.py` | Verificação de tipos e das regras semânticas da spec, com a linha de cada erro (§7.3) |
+| `interpreter.py` | Mini-interpretador com a semântica de C; só executa programas que passam na verificação de tipos |
 | `main.py` | Linha de comandos: `--analyze`, `--refactor [--readability]`, `--inject N --seed S`, `--compare`, `--run`, `--verify`, `--pretty`, `--all` |
 | `experiments.py` | As experiências da §8 |
 
@@ -182,8 +184,12 @@ O catálogo (`SMELLS` em `smells.py`) tem 17 smells, em três grupos:
   (`detect_by_refactor`). Assim, deteção, eliminação e TD ficam coerentes entre si ("TD removal = refactorings",
   TechnicalDebt, slide 19). 7 deles também são injetáveis, e cada injeção é a inversa do refactoring correspondente.
 - **9 estruturais** (§4.2): são detetados e entram no diagnóstico e no TD, mas o seu refactoring não é automático.
-- **2 refactorings de legibilidade** (§4.3), sobre dois dos estruturais: Rename (SI) e Name the Constant (MN). Estão
-  implementados, mas só se aplicam quando são pedidos.
+- **4 refactorings opcionais** (§4.3), sobre quatro dos estruturais: Rename (SI), Name the Constant (MN), Decompose
+  Conditional (CX) e Extract Function (DUP). Estão implementados, mas só se aplicam quando são pedidos, porque inventam
+  nomes.
+
+Cada finding traz a função e a **linha** onde está. As expressões não guardam linha: ficam com a da instrução que as
+contém (`line_at`, que sobe pelo zipper até encontrar um nó com linha).
 
 ### 4.1 Smells automáticos: deteção, refactoring e injeção
 
@@ -201,7 +207,7 @@ O catálogo (`SMELLS` em `smells.py`) tem 17 smells, em três grupos:
 ### 4.2 Smells estruturais: deteção e TD
 
 Os limiares vêm dos slides de CodeSmells (slides 16–25, smells em código não orientado a objetos). O refactoring da
-teoria fica indicado na tabela; os que não estão implementados são trabalho futuro (§10).
+teoria fica indicado na tabela; os que estão a negrito estão implementados (§4.3), os outros são trabalho futuro (§10).
 
 | Código | Smell | Regra de deteção | Refactoring (teoria) | TD (min) |
 | :--- | :--- | :--- | :--- | :---: |
@@ -212,28 +218,64 @@ teoria fica indicado na tabela; os que não estão implementados são trabalho f
 | MN | Magic Number | literal numérico fora de {0, 1}; não conta o valor que inicializa uma declaração (`int max = 100;`) | **Name the Constant** (§4.3) | 5 |
 | MS | Magic String | o mesmo literal de texto aparece ≥ 2 vezes | Name the Constant, impossível sem tipo `string` (§4.4) | 2 + 2 por repetição |
 | SI | Short Identifier | nome com 1 carácter (exceto os contadores do `for`) | **Rename** (§4.3) | 2 |
-| CX | Complex Conditional | ≥ 3 operadores `&&`/`\|\|` numa condição (CodeSmells, slide 16) | Decompose Conditional | 5 + 1 por operador a mais |
-| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios (sem contar duas vezes janelas sobrepostas) | Extract Function | 15 |
+| CX | Complex Conditional | ≥ 3 operadores `&&`/`\|\|` numa condição (CodeSmells, slide 16) | **Decompose Conditional** (§4.3) | 5 + 1 por operador a mais |
+| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios (sem contar duas vezes janelas sobrepostas) | **Extract Function** (§4.3) | 15 |
 
-### 4.3 Refactorings de legibilidade: Rename (SI) e Name the Constant (MN)
+### 4.3 Refactorings opcionais: Rename, Name the Constant, Decompose Conditional e Extract Function
 
-Estes dois refactorings mudam o texto do programa de forma mais subjetiva (os nomes). Por isso **não fazem parte do
-`refactor()` por omissão**: pedem-se com `refactor(p, readability=True)` ou `--refactor --readability`. Também não
-desfazem injeções, porque não há smells destes tipos injetados.
+Estes quatro refactorings inventam nomes (`number`, `CONST_100`, `cond1`, `extracted1`), por isso mudam o texto do
+programa de forma mais subjetiva. **Não fazem parte do `refactor()` por omissão**: pedem-se com
+`refactor(p, readability=True)` ou `--refactor --readability`. Também não desfazem injeções, porque não há smells
+destes tipos injetados.
 
 | Refactoring | O que faz | Quando não se aplica |
 | :--- | :--- | :--- |
 | **Rename** (SI) | Renomeia a declaração e todos os usos (`Var`, `Assign`, `IndexAssign`, `Read`, chamadas), segundo o padrão `renameDefs`/`renameUses` da teórica. O nome novo vem do tipo (`number`, `decimal`, `letter`, `flag`, `values`, `function`) e nunca colide com um nome que já exista | Contadores do `for`; nomes declarados mais do que uma vez na função ou que também sejam globais (*shadowing*) |
 | **Name the Constant** (MN) | `n * 100` → `n * CONST_100`, com `int CONST_100 = 100;` no topo do programa. Um valor dá uma constante (também para `double`: `CONST_2_5`) | 0 e 1, e valores que já inicializam uma declaração |
+| **Decompose Conditional** (CX) | `if (a && b && c && d) s` → `bool cond1 = a && b && c; if (cond1 && d) s`, até cada parte ter menos de 3 operadores. Num `else if`, as declarações ficam num bloco novo | Em `while`/`for` (a condição repete-se em cada iteração); quando o operando direito de um `&&`/`\|\|` teria de sair do curto-circuito e tem chamadas, índices, divisões ou casts; em `!(...)` |
+| **Extract Function** (DUP) | As instruções repetidas (estendidas enquanto continuam iguais) passam para uma função nova, antes da primeira que as usa, e cada ocorrência passa a ser uma chamada. As variáveis locais lidas passam a parâmetros (por valor); se uma for escrita, é devolvida: `s = extracted1(n, s);` | Com `return`/`break`/`continue`; com arrays locais (não há parâmetros array); se escrever em mais de uma variável local; se uma variável declarada no código repetido for usada depois dele; se as ocorrências não se extraírem da mesma forma (por exemplo, a mesma variável com tipos diferentes) |
 
 Os nomes gerados são mecânicos: a ferramenta não sabe o que `100` significa. Um programador trocaria `CONST_100` por
 `MAX_ITEMS`, o que se faz com `rename_identifier(prog, "CONST_100", "MAX_ITEMS")`. As constantes são globais, porque a
 linguagem não tem `const`; como só são lidas, não contam como Global Mutable State.
 
+**Porque é que o Decompose Conditional é seguro.** Em `L && R`, o `L` é sempre avaliado primeiro e uma única vez. Por
+isso, avaliá-lo numa declaração imediatamente antes do `if` não muda nada, mesmo que tenha chamadas. O `R` só é
+avaliado às vezes: em `i < n && v[i] > 0`, ler `v[i]` antes do `if` daria um erro quando `i >= n`. Por isso o `R` só
+sai do curto-circuito se não puder falhar nem ter efeitos. A variável nova é `bool` porque os operandos de `&&` e `||`
+só contam como verdadeiro ou falso.
+
+**Porque é que o Extract Function é seguro.** A linguagem só tem passagem por valor e não tem parâmetros array. Uma
+variável local que o código só lê pode passar como parâmetro sem mudar nada. Se o código escrever numa variável local,
+a função devolve o valor final e quem chama atribui-o (`s = extracted1(n, s)`); com duas, não há forma de devolver as
+duas, e o smell fica só reportado. As globais e as outras funções usam-se diretamente, como no código original. Um
+`return` dentro do código extraído passaria a sair da função nova e não da original, por isso também não se extrai.
+
+O exemplo `examples/inventory.sdvm` mostra os dois (§8.2):
+
+```c
+int price(int code, int qty, int discount, int tax, bool member) {
+    ...
+    bool cond1 = member && qty > CONST_10;
+    if (cond1 || discount > 0 && tax < CONST_30) {
+        value = value - value * discount / CONST_100;
+    }
+    ...
+}
+
+void extracted1() {                 // estas 4 instruções apareciam duas vezes em main
+    alerts = alerts + 1;
+    print("----------");
+    print(total);
+    print(alerts);
+}
+```
+
 ### 4.4 Smells que não se aplicam ou que ficam só como diagnóstico
 
 - **Feature Envy** e **Switch Statements** não se aplicam ao SDVM, porque não há módulos nem `switch`.
-- **Comments** e **Long Lines** precisariam do texto original, e a AST não guarda comentários nem posições.
+- **Comments** e **Long Lines** precisariam do texto original: a AST não guarda comentários, e de cada instrução só
+  guarda a linha onde começa.
 - **Magic String** não tem refactoring: o Name the Constant precisaria de uma variável de texto, e não existe tipo
   `string`.
 
@@ -287,6 +329,10 @@ O `refactor(p)` junta os workers de todos os smells automáticos num só (`first
 `innermost` repete a transformação até não haver mais nenhuma posição onde se aplique, por isso cobre os casos em que
 um refactoring cria a oportunidade para outro (por exemplo, IB deixa um bloco que o NB achata). O contexto de tipos é
 recalculado e o processo repete-se até ao ponto fixo.
+
+Com `readability=True`, os refactorings opcionais (§4.3) entram no mesmo `innermost`. O Extract Function é um worker
+sobre o `Program` (cria uma função e muda vários blocos ao mesmo tempo); a troca das ocorrências pelas chamadas é uma
+sub-transformação com `full_tdTP`.
 
 Exemplo: `examples/statistics.sdvm` (excerto), antes e depois de `--refactor --readability`. TD: 78 → 0 min
 (31,67 € → 0 €), rating B → A.
@@ -375,7 +421,7 @@ main                    10    0    1       0    2      1    53.8
 
 Smells (1):
   MN  Magic Number x1 = 5 min (5 min cada, SonarQube S109)
-        [is_prime] 2
+        linha 6   [is_prime] 2
 
 Technical Debt: 5 min (0.1 h, 2.03 €) = 5 smells + 0 complexidade | TD ratio 0.7% | rating A
   (a 24.36 €/h, custo para a empresa de uma hora de um engenheiro de software)
@@ -467,8 +513,8 @@ dependem do salário**: o custo de desenvolvimento (o denominador) também é me
 
 ### 7.1 Testes
 
-`tests/test_sdvm.py` tem **70 testes** (`unittest`, sem dependências além do `parsy`) e cobre **96%** do código de
-`src/` (medido com `coverage.py`, sem contar a `pyztrategic`). Corre em cerca de 30 s.
+`tests/test_sdvm.py` tem **86 testes** (`unittest`, sem dependências além do `parsy`) e cobre **96%** do código de
+`src/` (medido com `coverage.py`, sem contar a `pyztrategic`). Corre em cerca de 1 min.
 
 | Classe | Testes | O que verifica |
 | :--- | :---: | :--- |
@@ -478,10 +524,14 @@ dependem do salário**: o custo de desenvolvimento (o denominador) também é me
 | `SemanticSafety` | 5 | `x == true` com `x` int, `c + 0` com `c` char, `f() * 0` e `if (f() > 0) A else A` **não** são transformados |
 | `InjectionAndRefactoring` | 4 | **para cada exemplo e cada seed**, o código injetado é válido, tem mais TD e `refactor(inject(p)) == p` |
 | `Metrics` | 6 | CC, Halstead e TD em casos calculados à mão; custos do SonarQube (incluindo os lineares) e TD em euros |
-| `Interpreter` | 13 | o output esperado dos 15 exemplos e a semântica de C (divisão e resto, overflow de 32 bits, curto-circuito, âmbitos, erros de execução) |
+| `Interpreter` | 14 | o output esperado dos 15 exemplos e a semântica de C (divisão e resto, overflow de 32 bits, curto-circuito, âmbitos, erros de execução) |
 | `PreservesBehaviour` | 2 | **original, injetado, refatorado e refatorado com legibilidade imprimem o mesmo**, para cada exemplo e cada seed |
 | `ReadabilityRefactorings` | 11 | Rename e Name the Constant: quando se aplicam, quando não se aplicam (*shadowing*, colisões) e idempotência |
 | `HandwrittenExamples` | 3 | os programas de `examples/` têm os smells esperados e o comportamento mantém-se |
+| `LineNumbers` | 3 | cada finding aponta para a linha certa; a linha não entra na igualdade |
+| `TypeCheck` | 4 | os exemplos e as suas versões injetadas e refatoradas estão bem tipados; cada regra dá o erro certo, com a linha; *shadowing* e âmbitos aceites; um programa mal tipado não corre |
+| `DecomposeConditional` | 5 | o operando esquerdo é nomeado; o curto-circuito é respeitado; ciclos e `!(...)` ficam só reportados; `else if` |
+| `ExtractFunction` | 3 | função `void` só com globais; parâmetros e variável devolvida; os casos inseguros ficam só reportados |
 | `Experiments` | 2 | as tabelas da §8 geram-se e a linha de comandos de `experiments.py` funciona |
 | `CLI` | 5 | todos os modos de `main.py` (incluindo `--salary`) e os erros (ficheiro inexistente, erro de sintaxe, falta de input, salário inválido) |
 
@@ -509,7 +559,33 @@ Onde a spec é omissa, escolhemos comportamentos **determinísticos**, para que 
 | `break`/`continue` fora de um ciclo (em C nem compila) | erro de execução |
 | Programa que não termina | erro ao fim de 1 000 000 passos |
 
-O interpretador não verifica tipos: um programa mal tipado pode correr, mesmo que um compilador de C o rejeitasse.
+Antes de executar, o interpretador corre a verificação de tipos (§7.3). Um programa mal tipado não chega a correr
+(`SDVMTypeError`), mesmo que o erro esteja num ramo que nunca seria executado.
+
+### 7.3 Verificação de tipos
+
+A gramática aceita programas que um compilador de C rejeitaria, e a spec (secção 3, "Semantic rules") manda seguir as
+regras de C. `typecheck.py` percorre o programa com uma pilha de âmbitos, como o interpretador, mas sem o executar, e
+devolve a lista de erros com a linha de cada um.
+
+| Regra | Exemplo rejeitado |
+| :--- | :--- |
+| Nomes declarados antes de serem usados (variáveis e funções: a linguagem não tem protótipos) | `print(total);` sem `total` declarado |
+| Um nome declarado uma só vez por âmbito (*shadowing* noutro âmbito é aceite) | `int x = 1; int x = 2;` |
+| Contas, comparações, condições e atribuições só com escalares (`int`, `double`, `char`, `bool`, que se convertem entre si como em C) | `int label = "negative";` |
+| Um texto só vai para o `print` | `print(1 > "a");` |
+| Um array só se indexa: não se atribui, imprime nem lê inteiro | `v = 3;`, `print(v);`, `read(v);` |
+| Índices e `%` só com inteiros | `v[1.5]`, `count % 2.5` |
+| O valor de uma função `void` não se usa | `int x = greet();` |
+| Chamadas com o número certo de argumentos | `f()` com `int f(int a)` |
+| Regras da spec: arrays de tamanho 0 ou com inicializador maior que o tamanho, `break`/`continue` fora de um ciclo, `return` com valor numa função `void` | `int sizes[0];`, `break;` em `main` |
+
+Fica de fora o que em C também não é erro de compilação: chegar ao fim de uma função não `void` sem `return` e ler uma
+variável sem valor. Os índices fora do array só se detetam a correr.
+
+`examples/invalid/type_errors.sdvm` tem seis destes erros e o `--run` lista-os todos. A verificação foi também uma
+validação dos refactorings: os 15 exemplos da spec, os nossos 2 e as versões injetadas e refatoradas de todas as
+experiências (§8) passam nela, ou seja, nenhuma transformação produz um programa que um compilador de C rejeitasse.
 
 ## 8. Resultados experimentais
 
@@ -558,7 +634,7 @@ complexa (CX), código duplicado (DUP), *magic strings* (MS) e nomes curtos (SI)
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | inventory | original | 44 | CI×1, CX×1, DN×1, DUP×1, GM×4, LF×1, LP×1, MN×27, MS×2, SI×5 | 309 | 125.45 | 12.4% | C | sim |
 | inventory | refatorado | 43 | CX×1, DN×1, DUP×1, GM×4, LF×1, LP×1, MN×27, MS×2, SI×5 | 304 | 123.42 | 12.5% | C | sim |
-| inventory | + legibilidade | 11 | CX×1, DN×1, DUP×1, GM×4, LF×1, LP×1, MS×2 | 159 | 64.55 | 5.6% | B | sim |
+| inventory | + legibilidade | 7 | DN×1, GM×4, LP×1, MS×1 | 114 | 46.28 | 4.0% | A | sim |
 | statistics | original | 14 | CI×1, DC×1, IB×1, MN×4, RA×2, RB×3, SA×1, UV×1 | 78 | 31.67 | 6.0% | B | sim |
 | statistics | refatorado | 3 | MN×3 | 15 | 6.09 | 1.7% | A | sim |
 | statistics | + legibilidade | 0 | — | 0 | 0.00 | 0.0% | A | sim |
@@ -566,11 +642,14 @@ complexa (CX), código duplicado (DUP), *magic strings* (MS) e nomes curtos (SI)
 - **`statistics`**: o refactoring automático elimina os 10 smells automáticos (78 → 15 min, 31,67 € → 6,09 €,
   B → A). Ao eliminar o IB desaparece também um número mágico (o `3` de `if (positives > 3)`), por isso ficam 3 MN e
   não 4. Com `--readability`, o Name the Constant trata dos 3 que restam, e o TD fica em 0.
-- **`inventory`**: a dívida é quase toda estrutural. O refactoring automático só elimina o CI (309 → 304 min). A
-  legibilidade elimina os 27 MN e os 5 SI (145 min), e o rating passa de C a B. Os 159 min (64,55 €) que ficam são
-  GM 4 × 20 + LF 20 + LP 20 + DUP 15 + DN 10 + MS 2 × 4 + CX 6. Só se pagam com os refactorings estruturais
-  (Extract Function, Replace Global with Parameter, …), que exigem decisões de desenho. É aqui que está a fronteira
-  entre o que conseguimos automatizar com segurança e o que fica para o programador.
+- **`inventory`**: a dívida é quase toda estrutural. O refactoring automático só elimina o CI (309 → 304 min). Os
+  refactorings opcionais eliminam os 27 MN e os 5 SI, decompõem a condição complexa (CX) e extraem o código duplicado
+  para `extracted1()` (DUP). Com a extração, o `main` fica com menos de 40 linhas (deixa de ser LF) e uma das
+  *magic strings* passa a aparecer uma só vez. São 190 min a menos, e o rating passa de C a A. Os 114 min (46,28 €)
+  que ficam são GM 4 × 20 + LP 20 + DN 10 + MS 4. Só se pagam com decisões de desenho: passar as globais como
+  parâmetros mudaria o programa (não há passagem por referência), e os parâmetros de `price` só se agrupam com um
+  `struct`, que a linguagem não tem. É aqui que está a fronteira entre o que conseguimos automatizar com segurança e o
+  que fica para o programador.
 - O output é igual ao do original em todas as versões.
 
 ### 8.3 Injeção de N smells
@@ -776,25 +855,32 @@ programas SDVM é o `refactor` que o faz (§8).
 
 ## 10. Limitações e trabalho futuro
 
-- **Refactorings estruturais por implementar**: Extract Function (LF, DUP), Decompose Conditional (CX) e Replace Global
-  with Parameter (GM). Exigem decidir nomes e parâmetros, o que é mais difícil de fazer de forma automática e segura.
-- **O juro do TD não é medido** (§6.2).
+- **Refactorings estruturais por implementar**: Extract Function numa função longa (LF) ou muito aninhada (DN), em
+  que é preciso decidir que parte extrair; Replace Global with Parameter (GM), que sem passagem por referência mudaria
+  o programa; Introduce Parameter Object (LP), sem `struct`.
+- **O Extract Function e o Decompose Conditional são conservadores** (§4.3): código duplicado com
+  `return`/`break`/`continue`, arrays locais ou mais de uma variável local escrita, e condições complexas em ciclos,
+  ficam só reportados.
+- **O juro do TD não é medido** (§6.2). Exigiria o histórico de alterações de cada programa.
 - **Os tempos de remediação são os do SonarQube para Java e Python** (§4.5), não para SDVM, e os limiares são do
   grupo. Ambos deviam ser calibrados com dados reais de manutenção.
 - **O custo em euros é um limite inferior** (§6.3): não tem custos indiretos e assume que todas as horas são
   produtivas.
 - **Injeção de CI rara**: só há candidatos quando já existe um `&&` num `if` sem `else` (1 dos 15 exemplos).
-- **Os findings não têm número de linha**: o parser não guarda posições. Com o `parsy` dá para usar `.mark()`.
 - **O ambiente de tipos é por função** e conservador. Um ambiente com âmbito por bloco permitiria aplicar mais
   refactorings com *shadowing*.
 - **Constant folding** com a semântica de C (divisão inteira, resto com o sinal do dividendo, nunca dobrar divisões
   por zero).
-- O interpretador não verifica tipos (§7.2), e a AST perde os comentários, por isso não se detetam smells sobre
-  comentários.
+- **A verificação de tipos** (§7.3) não vê o fim de uma função não `void` sem `return` (em C também não é erro de
+  compilação).
+- A AST perde os comentários, por isso não se detetam smells sobre comentários.
+
+Na versão anterior deste relatório, também eram limitações: os findings não tinham linha, o interpretador não verificava
+tipos, e o Decompose Conditional e o Extract Function sobre código duplicado não estavam implementados.
 
 ## 11. Como reproduzir
 
-Requer Python ≥ 3.12 e `parsy` (`pip install parsy`). A `pyztrategic` já vem em `src/`.
+Requer Python ≥ 3.12 e `parsy` (`pip install -r requirements.txt`). A `pyztrategic` já vem em `src/`.
 
 ```bash
 git clone --recurse-submodules https://github.com/davidserreira/SDVM-parserG4.git
@@ -804,11 +890,10 @@ python main.py --analyze --salary 48000 ../examples/inventory.sdvm    # TD em eu
 python main.py --refactor --readability ../examples/statistics.sdvm   # eliminação
 python main.py --inject 3 --seed 3 ../spec/examples/factorial         # injeção (reprodutível)
 python main.py --verify --inject 6 --seed 3 --stdin 5 ../spec/examples/factorial
+python main.py --run ../examples/invalid/type_errors.sdvm             # verificação de tipos (§7.3)
 python experiments.py                                                 # tabelas da §6.3 e da §8 (~3 min)
 cd ..
-python -m unittest discover tests -v                                  # 70 testes
+python -m unittest discover tests -v                                  # 86 testes
 ```
 
-Para a análise com o SonarQube (§9), ver a secção "SonarQube sobre o código do projeto" do [`README.md`](README.md).
-O desenho detalhado de cada módulo e o registo das alterações do grupo estão em
-[`plano_e_arquitetura_do_projeto_sdvm.md`](plano_e_arquitetura_do_projeto_sdvm.md).
+Para a análise com o SonarQube (§9), ver a secção "SonarQube no código do projeto" do [`README.md`](README.md).

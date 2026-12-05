@@ -1,0 +1,21 @@
+// Syntactically valid, but a C compiler would reject it (spec, section 3: "Semantic rules").
+// The interpreter refuses to run it, even though the bad lines are never executed.
+
+int sizes[0];
+
+void greet() {
+    print("hello");
+    return 1;
+}
+
+int main() {
+    int count = 3;
+    if (count < 0) {
+        int label = "negative";
+        count = count % 2.5;
+        print(total);
+        break;
+    }
+    greet();
+    return 0;
+}

@@ -7,12 +7,13 @@ Uma ferramenta, escrita em Python com **programação estratégica** (`pyztrateg
 linguagem SDVM:
 
 1. faz o **parsing** para uma AST e volta a gerar o código (*pretty-printer*);
-2. **deteta 17 smells** de um catálogo próprio e **conta-os**;
-3. **elimina-os** com refactorings que **não mudam o comportamento** do programa;
+2. **deteta 17 smells** de um catálogo próprio, **conta-os** e diz em que **linha** está cada um;
+3. **elimina-os** com refactorings que **não mudam o comportamento** do programa (12 dos 17 têm refactoring);
 4. **injeta smells ao acaso** com um `once_randomTP` (como o do Ztrategic), de forma reprodutível;
 5. calcula **métricas de código** (LOC, ifs, complexidade ciclomática, aninhamento, Halstead, nº de smells);
 6. calcula o **Technical Debt** com os tempos de correção do **SonarQube**, em **minutos e em euros**;
-7. **executa** os programas num mini-interpretador, para provar que o refactoring não muda o output.
+7. **verifica os tipos** e as regras semânticas de C que a spec pede, e **executa** os programas num
+   mini-interpretador, para provar que o refactoring não muda o output.
 
 Além disso, analisámos o **código Python do próprio projeto com o SonarQube** (quality gate aprovado, 0 issues,
 96% de cobertura).
@@ -21,7 +22,7 @@ Além disso, analisámos o **código Python do próprio projeto com o SonarQube*
 | :--- | :--- |
 | Este README | o que o trabalho faz, como instalar e **como testar tudo** |
 | [`relatorio.md`](relatorio.md) | relatório completo: decisões, catálogo, modelo de TD, resultados das experiências, SonarQube |
-| [`plano_e_arquitetura_do_projeto_sdvm.md`](plano_e_arquitetura_do_projeto_sdvm.md) | desenho de cada módulo e registo de alterações |
+| [`docs/`](docs/) | apresentação (HTML e PDF) |
 
 A especificação da linguagem (gramática e exemplos) **não é nossa**: vem do repositório da turma
 [sooraia/SDVM-lang](https://github.com/sooraia/SDVM-lang) e está incluída como submódulo em `spec/`.
@@ -77,9 +78,9 @@ git submodule update --init
 python -m unittest discover tests -v
 ```
 
-Devem passar os **70 testes** (cerca de 35 s). Cobrem o parser, o pretty-printer, cada smell (deteção, refactoring e
-injeção), as salvaguardas de semântica, as métricas, o TD, o interpretador, as experiências e todos os modos da linha
-de comandos.
+Devem passar os **86 testes** (cerca de 1 min). Cobrem o parser e as linhas dos findings, o pretty-printer, cada
+smell (deteção, refactoring e injeção), as salvaguardas de semântica, as métricas, o TD, a verificação de tipos, o
+interpretador, as experiências e todos os modos da linha de comandos.
 
 ### 2.2 Parser e AST
 
@@ -108,12 +109,13 @@ main                    10    0    1       0    2      1    53.8
 
 Smells (1):
   MN  Magic Number x1 = 5 min (5 min cada, SonarQube S109)
-        [is_prime] 2
+        linha 6   [is_prime] 2
 
 Technical Debt: 5 min (0.1 h, 2.03 €) = 5 smells + 0 complexidade | TD ratio 0.7% | rating A
 ```
 
-Para ver muitos smells de uma vez, use os programas que escrevemos de propósito com smells:
+Cada smell aparece com a linha e a função onde está. Para ver muitos smells de uma vez, use os programas que
+escrevemos de propósito com smells:
 
 ```bash
 python main.py --analyze ../examples/statistics.sdvm   # os smells automáticos
@@ -124,7 +126,7 @@ python main.py --analyze ../examples/inventory.sdvm    # os smells estruturais
 
 ```bash
 python main.py --refactor ../examples/statistics.sdvm                 # refactorings automáticos
-python main.py --refactor --readability ../examples/statistics.sdvm   # + Rename e Name the Constant
+python main.py --refactor --readability ../examples/statistics.sdvm   # + os 4 refactorings opcionais (§3)
 python main.py --compare --readability ../examples/statistics.sdvm    # tabela antes / depois
 ```
 
@@ -133,6 +135,25 @@ versão           NCLOC   CC  smells  TD (min)   TD (€)   ratio  rating
 original            43   11      14        78    31.67    6.0%       B
 refatorado          30    9       3        15     6.09    1.7%       A
 refat. + legib.     32    9       0         0     0.00    0.0%       A
+```
+
+O `inventory.sdvm` mostra o Decompose Conditional e o Extract Function:
+
+```bash
+python main.py --refactor --readability ../examples/inventory.sdvm
+python main.py --compare --readability ../examples/inventory.sdvm     # 309 → 304 → 114 min, rating C → C → A
+```
+
+```c
+bool cond1 = member && qty > CONST_10;              // era: if (member && qty > 10 || discount > 0 && tax < 30)
+if (cond1 || discount > 0 && tax < CONST_30) {
+...
+void extracted1() {                                 // as 4 instruções repetidas em main
+    alerts = alerts + 1;
+    print("----------");
+    print(total);
+    print(alerts);
+}
 ```
 
 ### 2.5 Injeção aleatória de smells
@@ -181,6 +202,23 @@ refatorado                igual     1 linhas impressas, main devolveu 0
 refatorado + legibilidade igual     1 linhas impressas, main devolveu 0
 ```
 
+Antes de executar, o interpretador verifica os tipos e as regras semânticas que a spec pede (as de C). Um programa
+mal tipado não chega a correr, mesmo que o erro esteja num ramo que nunca seria executado:
+
+```bash
+python main.py --run ../examples/invalid/type_errors.sdvm
+```
+
+```
+erros de tipos (o programa não foi executado):
+linha 4: o array 'sizes' tem tamanho 0
+linha 8: return com valor na função void 'greet'
+linha 14: o valor inicial de 'label' é um texto, mas tem de ser int, double, char ou bool
+linha 15: um operando de % é double, mas tem de ser inteiro
+linha 16: variável não declarada: 'total'
+linha 17: break fora de um ciclo
+```
+
 ### 2.7 Technical Debt em euros com outro salário
 
 ```bash
@@ -216,24 +254,25 @@ também se injetam: cada injeção é a inversa do refactoring.
 | SA | Self-Assignment | remove `x = x;` | S1656 | 3 min |
 | UV | Unused Variable | remove a variável local que nunca é lida | S1481 | 5 min |
 
+**Refactoring opcional** (`--readability`). Os quatro inventam nomes (`number`, `CONST_100`, `cond1`,
+`extracted1`), que são mecânicos e convém trocar à mão, por isso só se aplicam quando se pedem:
+
+| Código | Smell | Limiar | Refactoring | SonarQube | Custo |
+| :--- | :--- | :--- | :--- | :--- | ---: |
+| SI | Short Identifier | nome com 1 letra | **Rename**: `int f(int a)` → `int function(int number)`, em todos os usos | S117 | 2 min |
+| MN | Magic Number | número fora de {0, 1} | **Name the Constant**: `n * 100` → `n * CONST_100` | S109 | 5 min |
+| CX | Complex Conditional | 3 ou mais `&&`/`\|\|` | **Decompose Conditional**: `if (a && b && c && d)` → `bool cond1 = a && b && c; if (cond1 && d)`. Só em `if` (num ciclo a condição repete-se) e sem tirar do curto-circuito nada que possa falhar ou ter efeitos | S1067 | 5 + 1 por operador acima de 2 |
+| DUP | Duplicated Code | 3 instruções iguais em 2 sítios | **Extract Function**: o código repetido passa para `extracted1(...)`. As variáveis locais lidas passam a parâmetros e, se uma for escrita, é devolvida. Não se aplica com `return`/`break`/`continue` ou arrays locais | S4144 | 15 min |
+
 **Só diagnóstico.** Entram no TD; o refactoring indicado exige decisões de desenho e fica manual.
 
 | Código | Smell | Limiar | Refactoring indicado | SonarQube | Custo |
 | :--- | :--- | :--- | :--- | :--- | ---: |
-| LF | Long Function | mais de 40 NCLOC | Extract Function | S138 | 20 min |
-| LP | Long Parameter List | 4 ou mais parâmetros | Introduce Parameter Object | S107 | 20 min |
-| DN | Deep Nesting | mais de 3 níveis | Extract Function | S134 | 10 min |
-| GM | Global Mutable State | função que escreve numa global | Replace Global with Parameter | S2696 | 20 min |
-| MS | Magic String | a mesma string 2 ou mais vezes | (o SDVM não tem tipo `string`) | S1192 | 2 + 2 por repetição |
-| CX | Complex Conditional | 3 ou mais `&&`/`\|\|` | Decompose Conditional | S1067 | 5 + 1 por operador acima de 2 |
-| DUP | Duplicated Code | 3 instruções iguais em 2 sítios | Extract Function | S4144 | 15 min |
-
-**Refactoring opcional** (`--readability`), porque os nomes gerados são mecânicos:
-
-| Código | Smell | Refactoring | SonarQube | Custo |
-| :--- | :--- | :--- | :--- | ---: |
-| SI | Short Identifier | **Rename**: `int f(int a)` → `int function(int number)`, em todos os usos | S117 | 2 min |
-| MN | Magic Number | **Name the Constant**: `n * 100` → `n * CONST_100` (exceto 0 e 1) | S109 | 5 min |
+| LF | Long Function | mais de 40 NCLOC | Extract Function (de que parte? é uma decisão) | S138 | 20 min |
+| LP | Long Parameter List | 4 ou mais parâmetros | Introduce Parameter Object (o SDVM não tem `struct`) | S107 | 20 min |
+| DN | Deep Nesting | mais de 3 níveis | Extract Function, *guard clauses* | S134 | 10 min |
+| GM | Global Mutable State | função que escreve numa global | Replace Global with Parameter (sem passagem por referência, mudaria o programa) | S2696 | 20 min |
+| MS | Magic String | a mesma string 2 ou mais vezes | Name the Constant (o SDVM não tem tipo `string`) | S1192 | 2 + 2 por repetição |
 
 **Salvaguardas.** A spec segue a semântica de C, por isso um refactoring só se aplica quando é seguro. Por exemplo,
 `e == true` → `e` não se aplica se `e` for `int` (em C, `2 == true` é falso), e `c + 0` → `c` não se aplica se `c` for
@@ -278,14 +317,15 @@ código SDVM ──► parser ──► AST ──► estratégias (pyztrategic)
 
 | Ficheiro (`src/`) | Responsabilidade |
 | :--- | :--- |
-| `parser_sdvm.py` | parser de combinadores (`parsy`), uma regra por produção da gramática |
+| `parser_sdvm.py` | parser de combinadores (`parsy`), uma regra por produção da gramática; guarda a linha de cada instrução |
 | `ast_sdvm.py` | AST em 42 dataclasses (igualdade estrutural: dois programas comparam-se com `==`) |
 | `pretty_printer.py` | AST → código, com os parênteses mínimos (`parse(pretty(p)) == p`) |
 | `analysis.py` | tipo de cada expressão, se tem chamadas, nomes livres (usado pelas salvaguardas) |
+| `typecheck.py` | verificação de tipos e das regras semânticas da spec, com a linha de cada erro |
 | `strategies_ext.py` | o nosso `once_randomTP` e correções a armadilhas da `pyztrategic` com a nossa AST |
 | `smells.py` | o catálogo: deteção, refactoring e injeção de cada smell |
 | `metrics.py` | métricas, Technical Debt e conversão para euros |
-| `interpreter.py` | mini-interpretador com a semântica de C (inteiros de 32 bits, divisão de C, curto-circuito) |
+| `interpreter.py` | mini-interpretador com a semântica de C (inteiros de 32 bits, divisão de C, curto-circuito); verifica os tipos antes de executar |
 | `experiments.py` | experiências do relatório, com seeds fixas |
 | `main.py` | linha de comandos |
 
@@ -305,6 +345,8 @@ código SDVM ──► parser ──► AST ──► estratégias (pyztrategic)
 | Um smell de cada tipo injetado: detetado, eliminado e com o mesmo output (760 casos) | **100%** |
 | TD médio dos exemplos da spec, sem injeção → com 10 smells injetados | 8 → 84 min (3,36 → 34,10 €) |
 | `statistics.sdvm`: original → refatorado → com legibilidade | 78 → 15 → 0 min, rating B → A |
+| `inventory.sdvm`: original → refatorado → com legibilidade | 309 → 304 → 114 min, rating C → C → A |
+| Exemplos e todas as versões injetadas e refatoradas passam na verificação de tipos | **100%** |
 
 Tabelas completas no [relatório, §8](relatorio.md#8-resultados-experimentais).
 
@@ -344,12 +386,16 @@ código da UC. O token nunca fica no repositório.
 
 ## 8. Limitações
 
-- Os refactorings estruturais (Extract Function, Decompose Conditional, Replace Global with Parameter) ficam por
-  implementar: exigem decidir nomes e parâmetros.
-- O juro do TD (o custo de não corrigir) não é medido.
-- Os tempos de correção são os do SonarQube para Java e Python, não para SDVM; o custo em euros é um limite inferior.
-- Os findings indicam a função, mas não a linha: o parser não guarda posições.
-- O interpretador não verifica tipos.
+- **Long Function, Deep Nesting, Long Parameter List e Global Mutable State continuam só como diagnóstico.** O
+  Extract Function já trata o código duplicado, mas numa função longa é preciso decidir que parte extrair; e passar
+  uma global como parâmetro mudaria o programa, porque a linguagem não tem passagem por referência.
+- **O Extract Function é conservador**: não extrai código com `return`/`break`/`continue`, com arrays locais ou que
+  escreva em mais de uma variável local. Nesses casos o DUP fica só reportado.
+- **O juro do TD (o custo de não corrigir) não é medido.** Exigiria o histórico de alterações de cada programa.
+- **Os tempos de correção são os do SonarQube para Java e Python**, não para SDVM; o custo em euros é um limite
+  inferior.
+- **A verificação de tipos não cobre tudo o que um compilador de C vê**: chegar ao fim de uma função não `void` sem
+  `return` não é verificado (em C também não é erro de compilação), e os índices fora do array só se detetam a correr.
 
 Ver o [relatório, §10](relatorio.md#10-limitações-e-trabalho-futuro).
 
@@ -360,19 +406,17 @@ Ver o [relatório, §10](relatorio.md#10-limitações-e-trabalho-futuro).
 ```
 SDVM-parserG4/
 ├── spec/                  ← submódulo: gramática e exemplos da turma (não editar)
-├── extensions/            ← extensões do grupo à gramática (nenhuma, por agora)
 ├── examples/              ← statistics.sdvm e inventory.sdvm: programas com smells escritos por nós
+│   └── invalid/           ← type_errors.sdvm: um programa que a verificação de tipos rejeita
 ├── src/                   ← código (ver §5); src/pyztrategic é a biblioteca da UC
-├── tests/test_sdvm.py     ← 70 testes (unittest)
-├── docs/                  ← apresentação
+├── tests/test_sdvm.py     ← 86 testes (unittest)
+├── docs/                  ← apresentação (HTML e PDF)
 ├── relatorio.md           ← relatório final
-├── plano_e_arquitetura_do_projeto_sdvm.md
 ├── requirements.txt
 └── sonar-project.properties, .coveragerc   ← análise com o SonarQube
 ```
 
-**Regras do grupo:** nunca editar `spec/` (alterações à gramática vão para `extensions/GRAMMAR-EXT.md`); trabalhar em
-branches e juntar ao `main` por Pull Request; commits separados para a gramática e para o parser.
+**Regras do grupo:** nunca editar `spec/` (é da turma); trabalhar em branches e juntar ao `main` por Pull Request.
 
 **Atualizar a spec da turma** (é uma decisão do grupo, não automática):
 
