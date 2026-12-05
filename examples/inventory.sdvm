@@ -1,0 +1,99 @@
+// Inventory report. Deliberately smelly (structural smells): global mutable state,
+// long parameter list, deep nesting, complex conditional, magic numbers and strings,
+// short identifiers, duplicated code and a long main function.
+
+int stock[5] = {12, 0, 7, 30, 3};
+int total = 0;
+int alerts = 0;
+
+int price(int code, int qty, int discount, int tax, bool member) {
+    int p = 0;
+    if (code == 0) {
+        p = 250;
+    } else if (code == 1) {
+        p = 120;
+    } else {
+        p = 99;
+    }
+    int value = p * qty;
+    if (member && qty > 10 || discount > 0 && tax < 30) {
+        value = value - value * discount / 100;
+    }
+    return value + value * tax / 100;
+}
+
+void report() {
+    int i = 0;
+    while (i < 5) {
+        if (stock[i] < 10) {
+            if (stock[i] == 0) {
+                if (i != 2) {
+                    if (alerts < 3) {
+                        print("out of stock");
+                        alerts = alerts + 1;
+                    }
+                }
+            } else {
+                print("low stock");
+            }
+        }
+        total = total + stock[i];
+        i = i + 1;
+    }
+}
+
+int main() {
+    report();
+    print(total);
+
+    int a = price(0, 12, 10, 23, true);
+    print(a);
+    int b = price(1, 3, 0, 23, false);
+    print(b);
+    int c = price(2, 40, 5, 6, true);
+    print(c);
+
+    total = total + a;
+    alerts = alerts + 1;
+    print("----------");
+    print(total);
+    print(alerts);
+
+    if (total > 1000) {
+        print("big order");
+    }
+
+    total = total + b;
+    alerts = alerts + 1;
+    print("----------");
+    print(total);
+    print(alerts);
+
+    if (alerts > 2) {
+        print("low stock");
+    }
+
+    total = total + c;
+    print(total);
+
+    int restock = 0;
+    for (int k = 0; k < 5; k = k + 1) {
+        if (stock[k] < 10) {
+            restock = restock + 10 - stock[k];
+        }
+    }
+    print(restock);
+
+    int best = 0;
+    for (int k = 0; k < 5; k = k + 1) {
+        if (stock[k] > best) {
+            best = stock[k];
+        }
+    }
+    print(best);
+
+    double average = (double) total / 5;
+    print(average);
+    print(alerts);
+    return 0;
+}
