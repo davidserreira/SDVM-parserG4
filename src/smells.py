@@ -48,6 +48,7 @@ class Finding:
     code: str
     function: str | None
     detail: str
+    gap: int = 0                                # unidades acima do limiar (custos lineares)
 
 
 @dataclass
@@ -55,7 +56,9 @@ class Smell:
     code: str
     name: str
     group: str
-    cost: int                                   # minutos de remediação (principal do TD)
+    # Minutos de remediação (principal do TD): o tempo da regra equivalente do SonarQube
+    # (`sonar`), consultado no servidor (api/rules/show). Ver relatório §4.5.
+    cost: int
     detect: Callable[[Context], list[Finding]]
     refactor: Callable | None = None            # ctx -> worker(node, z)
     inject: Callable | None = None              # (ctx, rng) -> worker(node, z)
@@ -63,6 +66,11 @@ class Smell:
     # porque mudam o texto do programa de forma mais subjetiva (nomes, constantes) e por isso
     # não desfazem as injeções. Pedem-se com `refactor(p, readability=True)` ou `codes=`.
     opt_in: bool = False
+    sonar: str = ""                             # regra equivalente do SonarQube
+    # Custo linear, como nas regras "linear with offset" do SonarQube:
+    # custo = cost + cost_per_gap × finding.gap
+    cost_per_gap: int = 0
+    gap_unit: str = ""
 
 
 # --------------------------------------------------------------------- utilitários
@@ -355,14 +363,44 @@ def ib_refactor(ctx):
     return merge_identical_branches
 
 
+def _defined_ints_in_scope(ctx, z):
+    """Variáveis `int` visíveis em `z` e com valor definido (ler uma variável local sem valor
+    é indefinido em C): parâmetros, globais declaradas antes da função (em C começam a 0),
+    declarações com inicializador que aparecem antes nos blocos que contêm `z`, e o contador
+    de um `for` que contém `z`. Só nomes com tipo `int` sem ambiguidade na função."""
+    env = ctx.env_at(z)
+    fname = ctx.function_at(z)
+    names = set()
+    for d in ctx.program.decls:
+        if isinstance(d, FuncDef) and d.name == fname:
+            names |= {p.name for p in d.params}
+            break
+        if isinstance(d, VarDecl):
+            names.add(d.name)
+    prev = z
+    for u in ancestors(z):
+        n = u.node()
+        if isinstance(n, list):                 # irmãos à esquerda, no mesmo bloco
+            s = prev.left()
+            while s is not None:
+                d = s.node()
+                if isinstance(d, VarDecl) and d.init is not None:
+                    names.add(d.name)
+                s = s.left()
+        elif isinstance(n, For) and n.body is prev.node() and isinstance(n.init, VarDecl) \
+                and n.init.init is not None:
+            names.add(n.init.name)
+        prev = u
+    return sorted(n for n in names if env.get(n) == "int")
+
+
 def ib_inject(ctx, rng):
     def duplicate_into_branches(node, z):
         # declarações nunca: dentro do if passariam a ter âmbito de bloco
         if isinstance(node, (VarDecl, ArrayDecl)) or not stmt_position(z):
             fail()
-        env = ctx.env_at(z)
-        f = ctx.functions.get(ctx.function_at(z))
-        ints = [p.name for p in f.params if env.get(p.name) == "int"] if f else []
+        # o valor da condição não interessa (os ramos são iguais): só tem de ser válida e pura
+        ints = _defined_ints_in_scope(ctx, z)
         if not ints:
             fail()
         # condição pura e não constante (`if (true)` seria também Dead Code)
@@ -372,6 +410,35 @@ def ib_inject(ctx, rng):
             return If(cond, Block([node]), Block([copy.deepcopy(node)]))
         return If(cond, node, copy.deepcopy(node))
     return duplicate_into_branches
+
+
+# --- NB: Nested Block -----------------------------------------------------------------
+
+def _plain_block(s):
+    """Bloco sem declarações próprias: tirar-lhe as chavetas não muda nenhum âmbito."""
+    return isinstance(s, Block) and not any(isinstance(x, (VarDecl, ArrayDecl)) for x in s.stmts)
+
+
+def nb_detect(ctx):
+    def finder(node, z):
+        if not isinstance(node, Block):
+            fail()
+        return [Finding("NB", ctx.function_at(z), short(s)) for s in node.stmts if _plain_block(s)]
+    return collect(tuz(finder), ctx.program)
+
+
+def nb_refactor(ctx):
+    """`{ a; { b; c } d; }` -> `{ a; b; c; d; }` (SonarQube S1199). Aparece sobretudo
+    depois de outros refactorings: `if (c) { s } else { s }` -> `{ s }` (IB) ou
+    `if (true) { s }` -> `{ s }` (DC)."""
+    def flatten_nested_blocks(node, z):
+        if not isinstance(node, Block) or not any(_plain_block(s) for s in node.stmts):
+            fail()
+        stmts = []
+        for s in node.stmts:
+            stmts.extend(s.stmts if _plain_block(s) else [s])
+        return Block(stmts)
+    return flatten_nested_blocks
 
 
 # --- CI: Collapsible If ---------------------------------------------------------------
@@ -580,7 +647,7 @@ def mn_refactor(ctx):
 
 def ms_detect(ctx):
     strings = collect(tu(lambda n: [n.value] if isinstance(n, StringLit) else fail()), ctx.program)
-    return [Finding("MS", None, f'"{s}" repetida {k} vezes')
+    return [Finding("MS", None, f'"{s}" repetida {k} vezes', gap=k - 1)
             for s, k in Counter(strings).items() if k >= 2]
 
 
@@ -707,7 +774,8 @@ def cx_detect(ctx):
         ops = len(collect(tu(lambda n: [n] if isinstance(n, (And, Or)) else fail()), node.cond))
         if ops < COMPLEX_CONDITION_OPS:
             fail()
-        return [Finding("CX", ctx.function_at(z), f"{ops} operadores lógicos: {short(node.cond)}")]
+        return [Finding("CX", ctx.function_at(z), f"{ops} operadores lógicos: {short(node.cond)}",
+                        gap=ops - (COMPLEX_CONDITION_OPS - 1))]
     return collect(tuz(complex_condition), ctx.program)
 
 
@@ -751,29 +819,53 @@ def dup_detect(ctx):
 
 # ===================================================================== Catálogo
 
+# Custos = tempos de remediação das regras equivalentes do SonarQube (Java/Python, que têm a
+# sintaxe mais próxima). RA não tem regra equivalente: usa o tempo do RB (S1125), que é o
+# mesmo tipo de correção. O SonarQube já não cria issues de duplicação (só a mede): para DUP
+# usa-se S4144 (funções com implementações idênticas), que se corrige da mesma maneira.
 SMELLS = [
     Smell("RB", "Redundant Boolean", "Lógicos / Controlo", 5,
-          detect_by_refactor("RB", rb_refactor), rb_refactor, rb_inject),
-    Smell("CI", "Collapsible Nested If", "Lógicos / Controlo", 10,
-          detect_by_refactor("CI", ci_refactor), ci_refactor, ci_inject),
-    Smell("DC", "Dead Code", "Lógicos / Controlo", 10, dc_detect, dc_refactor, dc_inject),
-    Smell("IB", "Identical Branches", "Lógicos / Controlo", 10,
-          detect_by_refactor("IB", ib_refactor), ib_refactor, ib_inject),
+          detect_by_refactor("RB", rb_refactor), rb_refactor, rb_inject, sonar="S1125"),
+    Smell("CI", "Collapsible Nested If", "Lógicos / Controlo", 5,
+          detect_by_refactor("CI", ci_refactor), ci_refactor, ci_inject, sonar="S1066"),
+    Smell("DC", "Dead Code", "Lógicos / Controlo", 5, dc_detect, dc_refactor, dc_inject,
+          sonar="S1763"),
+    Smell("IB", "Identical Branches", "Lógicos / Controlo", 15,
+          detect_by_refactor("IB", ib_refactor), ib_refactor, ib_inject, sonar="S3923"),
+    Smell("NB", "Nested Block", "Lógicos / Controlo", 10, nb_detect, nb_refactor, sonar="S1199"),
     Smell("RA", "Redundant Arithmetic", "Expressões", 5,
           detect_by_refactor("RA", ra_refactor), ra_refactor, ra_inject),
-    Smell("SA", "Self-Assignment", "Variáveis", 5, sa_detect, sa_refactor, sa_inject),
-    Smell("UV", "Unused Variable", "Variáveis", 10, uv_detect, uv_refactor, uv_inject),
-    Smell("LF", "Long Function", "Estruturais", 30, lf_detect),
-    Smell("LP", "Long Parameter List", "Estruturais", 20, lp_detect),
-    Smell("DN", "Deep Nesting", "Estruturais", 20, dn_detect),
-    Smell("GM", "Global Mutable State", "Estruturais", 25, gm_detect),
-    Smell("MN", "Magic Number", "Estruturais", 5, mn_detect, mn_refactor, opt_in=True),
-    Smell("MS", "Magic String", "Estruturais", 5, ms_detect),
-    Smell("SI", "Short Identifier", "Estruturais", 5, si_detect, si_refactor, opt_in=True),
-    Smell("CX", "Complex Conditional", "Estruturais", 15, cx_detect),
-    Smell("DUP", "Duplicated Code", "Estruturais", 25, dup_detect),
+    Smell("SA", "Self-Assignment", "Variáveis", 3, sa_detect, sa_refactor, sa_inject,
+          sonar="S1656"),
+    Smell("UV", "Unused Variable", "Variáveis", 5, uv_detect, uv_refactor, uv_inject,
+          sonar="S1481"),
+    Smell("LF", "Long Function", "Estruturais", 20, lf_detect, sonar="S138"),
+    Smell("LP", "Long Parameter List", "Estruturais", 20, lp_detect, sonar="S107"),
+    Smell("DN", "Deep Nesting", "Estruturais", 10, dn_detect, sonar="S134"),
+    Smell("GM", "Global Mutable State", "Estruturais", 20, gm_detect, sonar="S2696"),
+    Smell("MN", "Magic Number", "Estruturais", 5, mn_detect, mn_refactor, opt_in=True,
+          sonar="S109"),
+    Smell("MS", "Magic String", "Estruturais", 2, ms_detect, sonar="S1192",
+          cost_per_gap=2, gap_unit="repetição"),
+    Smell("SI", "Short Identifier", "Estruturais", 2, si_detect, si_refactor, opt_in=True,
+          sonar="S117"),
+    Smell("CX", "Complex Conditional", "Estruturais", 5, cx_detect, sonar="S1067",
+          cost_per_gap=1, gap_unit="operador a mais"),
+    Smell("DUP", "Duplicated Code", "Estruturais", 15, dup_detect, sonar="S4144"),
 ]
 BY_CODE = {s.code: s for s in SMELLS}
+
+
+def finding_cost(f):
+    """Minutos de remediação de um finding (constante, ou linear como no SonarQube)."""
+    s = BY_CODE[f.code]
+    return s.cost + s.cost_per_gap * f.gap
+
+
+def cost_label(s):
+    if s.cost_per_gap:
+        return f"{s.cost} min + {s.cost_per_gap} por {s.gap_unit}"
+    return f"{s.cost} min cada"
 
 
 def detect(prog, codes=None):
@@ -792,7 +884,8 @@ def _selected(s, codes, readability):
 def refactor(prog, codes=None, readability=False, max_rounds=10):
     """Aplica os refactorings automáticos com um único `innermost` (as regras
     ativam-se umas às outras), repetido até ao ponto fixo (o contexto de tipos é
-    recalculado em cada ronda). Por omissão só os 7 que desfazem as injeções;
+    recalculado em cada ronda). Por omissão, os 8 automáticos (os 7 injetáveis, cujas
+    injeções desfaz, e o NB);
     `readability=True` junta o Rename (SI) e o Name the Constant (MN); `codes` escolhe
     smells à mão."""
     for _ in range(max_rounds):
