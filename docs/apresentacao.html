@@ -277,17 +277,17 @@ body.is-presenter{background:#121212;color:#E8E8E8}
   <div class="tasks">
     <div><b>Parser e AST</b><span>reconhece os 15 exemplos da spec</span></div>
     <div><b>Catálogo de smells e refactorings</b><span>17 smells</span></div>
-    <div><b>Eliminação de smells</b><span>8 automáticos e 2 opcionais</span></div>
+    <div><b>Eliminação de smells</b><span>8 automáticos e 4 opcionais</span></div>
     <div><b>Injeção aleatória de smells</b><span>com <code>once_randomTP</code>, reprodutível</span></div>
     <div><b>Métricas de código</b><span>LOC, ifs, complexidade ciclomática, Halstead, nº de smells</span></div>
     <div><b>Technical Debt</b><span>em minutos e em euros</span></div>
     <div><b>SonarQube no código do projeto</b><span>quality gate aprovado, 0 issues</span></div>
   </div>
-  <p class="note">Um refactoring nunca pode mudar o comportamento do programa.<br>Para o provar, escrevemos também um interpretador.</p>
+  <p class="note">Um refactoring nunca pode mudar o comportamento do programa.<br>Para o provar, escrevemos também um verificador de tipos e um interpretador.</p>
   <aside class="notes">
     <p class="who">Apresenta: <b>Francisco</b> · ~45 s</p>
     <p>O enunciado pedia parser e AST, um catálogo de smells com os refactorings, a eliminação, a injeção aleatória com o once_randomTP, as métricas, o Technical Debt e o SonarQube aplicado ao nosso próprio código. Está tudo feito.</p>
-    <p>Há um princípio que guia o trabalho todo: um refactoring não pode mudar o que o programa faz. Como a spec manda seguir a semântica de C, quando não temos a certeza de que uma transformação é segura, não a aplicamos. E para o provar escrevemos um mini-interpretador, que o Alexandre vai mostrar.</p>
+    <p>Há um princípio que guia o trabalho todo: um refactoring não pode mudar o que o programa faz. Como a spec manda seguir a semântica de C, quando não temos a certeza de que uma transformação é segura, não a aplicamos. E para o provar escrevemos um verificador de tipos e um mini-interpretador, que o Alexandre vai mostrar.</p>
   </aside>
 </section>
 
@@ -347,7 +347,7 @@ body.is-presenter{background:#121212;color:#E8E8E8}
       <div class="stack__lab">Resultados</div>
       <div class="box">Métricas e TD<small>metrics.py</small></div>
       <div class="box">Código<small>pretty_printer.py</small></div>
-      <div class="box">Execução<small>interpreter.py</small></div>
+      <div class="box">Tipos e execução<small>typecheck.py · interpreter.py</small></div>
     </div>
   </div>
   <p class="src" style="margin-top:56px;font-size:17px">Linha de comandos: <code>main.py --analyze</code> · <code>--refactor</code> · <code>--inject N --seed S</code> · <code>--verify</code> · <code>--compare</code></p>
@@ -418,8 +418,6 @@ body.is-presenter{background:#121212;color:#E8E8E8}
         <li><code>DN</code>Deep Nesting<i>10</i></li>
         <li><code>GM</code>Global Mutable State<i>20</i></li>
         <li><code>MS</code>Magic String<i>2+</i><small>mais 2 por cada repetição</small></li>
-        <li><code>CX</code>Complex Conditional<i>5+</i><small>mais 1 por cada operador acima de 2</small></li>
-        <li><code>DUP</code>Duplicated Code<i>15</i></li>
       </ul>
     </div>
     <div>
@@ -428,14 +426,16 @@ body.is-presenter{background:#121212;color:#E8E8E8}
       <ul>
         <li><code>SI</code>Short Identifier<i>2</i><small>Rename</small></li>
         <li><code>MN</code>Magic Number<i>5</i><small>Name the Constant</small></li>
+        <li><code>CX</code>Complex Conditional<i>5+</i><small>Decompose Conditional</small></li>
+        <li><code>DUP</code>Duplicated Code<i>15</i><small>Extract Function</small></li>
       </ul>
     </div>
   </div>
   <aside class="notes">
     <p class="who">Apresenta: <b>David</b> · ~60 s</p>
     <p>O catálogo tem 17 smells em três grupos. Nos 8 da esquerda, a deteção é exatamente o conjunto de posições onde o refactoring se aplica: o que detetamos, o que eliminamos e o Technical Debt que pagamos são sempre coerentes. Sete deles também se injetam; o NB, blocos aninhados sem necessidade, só aparece como efeito de outros refactorings.</p>
-    <p>Os 7 do meio, como função longa ou estado global, são detetados com os limiares dos slides de CodeSmells e entram no TD, mas o refactoring exige decisões de desenho. Os dois da direita têm refactorings de legibilidade, que o Alexandre vai mostrar.</p>
-    <p>Os números são os minutos de cada smell: o tempo que o SonarQube atribui à regra equivalente. O RA não tem regra e usa o tempo do RB; o Magic String e o Complex Conditional crescem com o número de repetições e de operadores, como no SonarQube.</p>
+    <p>Os 5 do meio, como função longa ou estado global, são detetados com os limiares dos slides de CodeSmells e entram no TD, mas o refactoring exige decisões de desenho. Os 4 da direita têm refactorings opcionais, que inventam nomes, e que o Alexandre vai mostrar.</p>
+    <p>Os números são os minutos de cada smell: o tempo que o SonarQube atribui à regra equivalente. O RA não tem regra e usa o tempo do RB; o Magic String e o Complex Conditional, com o mais, crescem com o número de repetições e de operadores, como no SonarQube.</p>
   </aside>
 </section>
 
@@ -637,9 +637,43 @@ total = n * CONST_100;</pre>
   </div>
   <aside class="notes">
     <p class="who">Apresenta: <b>Alexandre</b> · ~50 s</p>
-    <p>Implementámos dois refactorings de legibilidade sobre smells estruturais. O Rename troca nomes de uma letra por um nome derivado do tipo, na declaração e em todos os usos, e garante que o nome novo não colide com nenhum outro. Não mexe nos contadores do for nem quando há shadowing, porque aí podia mudar a variável a que um uso se refere.</p>
+    <p>Há quatro refactorings opcionais sobre smells estruturais; começo pelos dois de nomes. O Rename troca nomes de uma letra por um nome derivado do tipo, na declaração e em todos os usos, e garante que o nome novo não colide com nenhum outro. Não mexe nos contadores do for nem quando há shadowing, porque aí podia mudar a variável a que um uso se refere.</p>
     <p>O Name the Constant troca um número mágico por uma constante global. Não se aplica a 0 e 1, nem a valores que já inicializam uma variável, como int max = 100.</p>
     <p>Ficam como opção porque os nomes são mecânicos: a ferramenta não sabe que 100 é um máximo. E o Magic String não tem refactoring, porque a linguagem não tem tipo string.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= CX e DUP -->
+<section class="slide" data-part="a" data-title="Decompose Conditional e Extract Function">
+  <h2 class="title">Decompose Conditional e Extract Function</h2>
+  <p class="sub">Também opcionais, no <code>inventory.sdvm</code>: 309 → 114 minutos, rating C → A.</p>
+  <div style="margin-top:44px">
+    <div class="ba">
+      <div><h3>Decompose Conditional</h3><p>Complex Conditional. O operando esquerdo passa a uma variável; o curto-circuito mantém-se.</p></div>
+<pre class="code code--sm"><span class="k">if</span> (member &amp;&amp; qty &gt; 10
+    || discount &gt; 0 &amp;&amp; tax &lt; 30)</pre>
+      <svg class="ico"><use href="#i-arrow"/></svg>
+<pre class="code code--sm"><span class="k">bool</span> cond1 = member &amp;&amp; qty &gt; 10;
+<span class="k">if</span> (cond1 || discount &gt; 0 &amp;&amp; tax &lt; 30)</pre>
+    </div>
+    <div class="ba">
+      <div><h3>Extract Function</h3><p>Duplicated Code. Locais lidas passam a parâmetros; uma local escrita é devolvida.</p></div>
+<pre class="code code--sm">alerts = alerts + 1;
+print("----------");
+print(total);
+print(alerts);       <span class="c">// 2 vezes em main</span></pre>
+      <svg class="ico"><use href="#i-arrow"/></svg>
+<pre class="code code--sm"><span class="k">void</span> extracted1() {
+    alerts = alerts + 1;
+    ...
+}
+extracted1();        <span class="c">// em cada sítio</span></pre>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre</b> · ~45 s</p>
+    <p>Os outros dois opcionais. O Decompose Conditional passa o operando esquerdo de uma condição complexa para uma variável bool, mesmo antes do if. É seguro porque o operando esquerdo é sempre avaliado primeiro, e uma só vez. O direito só sai do curto-circuito se não puder falhar nem ter efeitos: em i menor que n e v de i, ler v de i antes do tempo dava erro. Num ciclo não se aplica, porque a condição repete-se.</p>
+    <p>O Extract Function passa o código duplicado para uma função nova. As variáveis locais lidas passam a parâmetros e, se uma for escrita, é devolvida. Com um return, com arrays locais ou com duas locais escritas, fica só reportado. No inventory, com os quatro opcionais, a dívida desce de 309 para 114 minutos.</p>
   </aside>
 </section>
 
@@ -651,6 +685,7 @@ total = n * CONST_100;</pre>
     <div class="points">
       <div><h3>Semântica de C</h3><p><code>int</code> de 32 bits com overflow, divisão e resto de C, curto-circuito, âmbitos por bloco.</p></div>
       <div><h3>Onde a spec é omissa</h3><p>Escolhas determinísticas: uma variável sem valor começa a 0.</p></div>
+      <div><h3>Tipos verificados antes</h3><p>As regras de C da spec: um programa mal tipado nem começa.</p></div>
     </div>
     <div>
       <div class="cap"><code>main.py --verify --inject 6 --seed 3 --readability --stdin 5 factorial</code></div>
@@ -664,6 +699,7 @@ refatorado + legibilidade <span class="ok">igual</span>     1 linhas impressas, 
     <p class="who">Apresenta: <b>Alexandre</b> · ~50 s</p>
     <p>Comparar ASTs mostra que o refactoring desfaz a injeção, mas não mostra que nenhuma transformação muda o comportamento. Para isso escrevemos um interpretador com a semântica de C: inteiros de 32 bits com overflow, a divisão e o resto de C, curto-circuito e âmbitos por bloco.</p>
     <p>Onde a spec não diz nada, escolhemos comportamentos determinísticos, para que duas versões se possam comparar: uma variável sem valor começa a 0, o char não tem sinal, e um break fora de um ciclo, a divisão de um double por zero ou um programa que não termina ao fim de um milhão de passos dão erro de execução.</p>
+    <p>Antes de executar, verificamos os tipos e as regras semânticas que a spec pede, como break fora de um ciclo ou return com valor numa função void. Todas as versões das experiências passam nessa verificação.</p>
     <p>O --verify executa as versões e compara o output: aqui, o factorial com 6 smells injetados imprime o mesmo em todas.</p>
   </aside>
 </section>
@@ -676,12 +712,12 @@ refatorado + legibilidade <span class="ok">igual</span>     1 linhas impressas, 
     <div class="fig"><b>100%</b><span><code>refactor(inject(p)) == p</code><br>nos 900 casos</span></div>
     <div class="fig"><b>100%</b><span>o mesmo output no original,<br>no injetado e no refatorado</span></div>
     <div class="fig"><b>100%</b><span>de 760 smells injetados um a um,<br>detetados e eliminados</span></div>
-    <div class="fig"><b>70</b><span>testes unitários,<br>96% de cobertura</span></div>
+    <div class="fig"><b>86</b><span>testes unitários,<br>96% de cobertura</span></div>
   </div>
   <aside class="notes">
     <p class="who">Apresenta: <b>Alexandre</b> · ~50 s</p>
     <p>Para validar injetámos 0, 2, 4, 6, 8 e 10 smells em cada um dos 15 programas da spec, com 10 seeds: 900 casos. Em todos, o refactoring devolveu exatamente o programa original, e as três versões imprimiram o mesmo.</p>
-    <p>Também injetámos um smell de cada tipo de cada vez, mais 760 casos: todos foram detetados e eliminados, com o mesmo output. Os 70 testes cobrem o parser, o catálogo, as salvaguardas, o interpretador e a linha de comandos, com 96% de cobertura. Tudo usa seeds fixas: correr de novo dá os mesmos números.</p>
+    <p>Também injetámos um smell de cada tipo de cada vez, mais 760 casos: todos foram detetados e eliminados, com o mesmo output. Os 86 testes cobrem o parser, o catálogo, as salvaguardas, a verificação de tipos, o interpretador e a linha de comandos, com 96% de cobertura. Tudo usa seeds fixas: correr de novo dá os mesmos números.</p>
   </aside>
 </section>
 
@@ -740,11 +776,11 @@ refatorado + legibilidade <span class="ok">igual</span>     1 linhas impressas, 
     <div><span>Technical Debt com os tempos do SonarQube, em minutos e em euros.</span></div>
     <div><span>Validado em 900 programas injetados, sem uma diferença no output.</span></div>
   </div>
-  <p class="future"><b>Trabalho futuro:</b> refactorings estruturais (Extract Function), o juro da dívida pelo número de chamadas, e a linha de cada smell no código.</p>
+  <p class="future"><b>Trabalho futuro:</b> Extract Function em funções longas, Replace Global with Parameter e o juro da dívida.</p>
   <div class="thanks"><h3>Obrigado. Perguntas?</h3><p>Francisco Maia · David Serreira · Alexandre Correia<br>github.com/davidserreira/SDVM-parserG4</p></div>
   <aside class="notes">
     <p class="who">Apresenta: <b>Alexandre</b> (fecho) · todos (perguntas) · ~30 s</p>
-    <p>Em resumo: um catálogo de 17 smells com salvaguardas de semântica, um Technical Debt com os tempos do SonarQube, em minutos e em euros, e uma validação em 900 programas injetados sem uma única diferença. Ficaram de fora os refactorings estruturais, o juro da dívida e a linha de cada smell. Obrigado; estamos disponíveis para perguntas.</p>
+    <p>Em resumo: um catálogo de 17 smells com salvaguardas de semântica, um Technical Debt com os tempos do SonarQube, em minutos e em euros, e uma validação em 900 programas injetados sem uma única diferença. Ficaram de fora o Extract Function em funções longas, em que é preciso escolher que parte extrair, o Replace Global with Parameter, que sem passagem por referência mudaria o programa, e o juro da dívida. Obrigado; estamos disponíveis para perguntas.</p>
   </aside>
 </section>
 
@@ -797,8 +833,8 @@ refatorado + legibilidade <span class="ok">igual</span>     1 linhas impressas, 
   const PARTS = [
     { key: "f", label: "Linguagem e estratégias", who: "Francisco Maia", end: 300 },
     { key: "d", label: "Smells e Technical Debt", who: "David Serreira", end: 600 },
-    { key: "a", label: "Validação e resultados", who: "Alexandre Correia", end: 870 },
-    { key: "fecho", label: "Conclusão", who: "Alexandre Correia", end: 900 },
+    { key: "a", label: "Validação e resultados", who: "Alexandre Correia", end: 915 },
+    { key: "fecho", label: "Conclusão", who: "Alexandre Correia", end: 945 },
   ];
   const mainCount = slides.length;
   const pad = (n) => String(n).padStart(2, "0");
