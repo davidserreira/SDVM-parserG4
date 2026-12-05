@@ -19,6 +19,7 @@ com [escolha] e documentadas no plano, §7.1):
   * há um limite de passos, para um programa que não acaba não bloquear os testes.
 """
 
+import math
 import sys
 from dataclasses import dataclass, field
 
@@ -74,6 +75,9 @@ def wrap_int(n):
 def coerce(value, t):
     """Conversão implícita/explícita de `value` para o tipo `t` ("int", "double", ...)."""
     if isinstance(value, (str, list)):
+        raise SDVMRuntimeError(f"não se pode converter {value!r} para {t}")
+    if isinstance(value, float) and t in ("int", "char") and not math.isfinite(value):
+        # em C, converter inf/nan para inteiro é comportamento indefinido
         raise SDVMRuntimeError(f"não se pode converter {value!r} para {t}")
     match t:
         case "int":
@@ -188,6 +192,11 @@ class Interpreter:
             self.exec_block(f.body, new_scope=False)
         except _Return as r:
             result = r.value
+        except (_Break, _Continue) as e:
+            # um break/continue não pode atravessar a chamada e sair num ciclo de quem chamou
+            # (em C nem compila); sem isto, a exceção interna escapava do interpretador
+            kind = "break" if isinstance(e, _Break) else "continue"
+            raise SDVMRuntimeError(f"`{kind}` fora de um ciclo (em {name})") from None
         else:
             result = None
         finally:
@@ -406,13 +415,14 @@ def run(prog, stdin="", max_steps=1_000_000):
 
 def outcome(prog, stdin="", max_steps=1_000_000):
     """Como `run`, mas um erro de execução também conta como resultado: devolve
-    ("ok", output, exit_code) ou ("erro", mensagem). Serve para comparar programas."""
+    ("ok", output, exit_code) ou ("erro", tipo do erro, None) — sempre 3 elementos.
+    Serve para comparar programas."""
     try:
         r = run(prog, stdin, max_steps)
     except SDVMRuntimeError as e:
-        return ("erro", type(e).__name__)
+        return ("erro", type(e).__name__, None)
     except RecursionError:
-        return ("erro", "RecursionError")
+        return ("erro", "RecursionError", None)
     return ("ok", tuple(r.output), r.exit_code)
 
 

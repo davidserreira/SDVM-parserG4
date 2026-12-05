@@ -1,0 +1,52 @@
+// Statistics over an array. Deliberately smelly (the 7 automatic smells, written the way
+// a careless programmer would): redundant booleans, a collapsible nested if, dead code,
+// identical branches, redundant arithmetic, a self-assignment and an unused variable.
+
+int data[6] = {4, -2, 9, 0, 7, -5};
+
+bool is_positive(int value) {
+    if (value > 0 == true) {
+        return true;
+    } else {
+        return false;
+    }
+}
+
+int count_positive() {
+    int count = 0;
+    int unused = 42;
+    for (int i = 0; i < 6; i = i + 1) {
+        if (is_positive(data[i])) {
+            if (data[i] < 100) {
+                count = count + 1;
+            }
+        }
+    }
+    return count;
+    print(count);
+}
+
+int sum_all() {
+    int sum = 0;
+    for (int i = 0; i < 6; i = i + 1) {
+        sum = sum + data[i] * 1;
+        sum = sum;
+    }
+    return sum + 0;
+}
+
+int main() {
+    int positives = count_positive();
+    if (positives > 3) {
+        print(positives);
+    } else {
+        print(positives);
+    }
+    print(sum_all());
+
+    bool done = true;
+    if (!!done) {
+        print("done");
+    }
+    return 0;
+}

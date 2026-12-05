@@ -18,15 +18,37 @@ from dataclasses import dataclass, field
 from analysis import Context
 from ast_sdvm import *
 from pretty_printer import BINARY, UNARY, pretty
-from smells import BY_CODE, SMELLS, Finding, detect, ncloc, nesting_depths
+from smells import SMELLS, Finding, cost_label, detect, finding_cost, ncloc, nesting_depths
 from strategies_ext import collect, fail, parent, tu, tuz
 
 # --------------------------------------------------------------------- TD (plano §4)
 
-CC_THRESHOLD = 10           # CC por função acima disto paga penalização (SonarQube: 10–15)
+# Complexidade: como a regra S1541 do SonarQube ("linear with offset"), uma função com
+# CC > 10 custa 10 min + 1 min por cada ponto acima de 10.
+CC_THRESHOLD = 10
+CC_COST_OFFSET = 10         # minutos fixos por função acima do limiar
 CC_COST_PER_POINT = 1       # minutos por ponto acima do limiar
 DEV_COST_PER_LINE = 30      # minutos para escrever uma linha (valor por omissão do SonarQube)
 RATINGS = [(0.05, "A"), (0.10, "B"), (0.20, "C"), (0.50, "D")]   # acima: E
+
+# --------------------------------------------------------------------- TD em euros (relatório §6.3)
+# Custo, para a empresa, de uma hora de trabalho de um engenheiro de software em Portugal (2026).
+ANNUAL_GROSS_SALARY = 34_000    # € brutos por ano (14 meses): mediana nacional (§6.3)
+EMPLOYER_SSC = 0.2375           # TSU paga pela entidade empregadora
+ACCIDENT_INSURANCE = 0.01       # seguro de acidentes de trabalho (estimativa: ~1% da massa salarial)
+MEAL_ALLOWANCE = 10.46          # € por dia útil: subsídio de refeição em cartão (limite isento 2026)
+WORKING_DAYS = 230              # 261 dias úteis − 22 de férias − 9 feriados nacionais em dia útil
+HOURS_PER_DAY = 8
+
+
+def employer_cost(salary=ANNUAL_GROSS_SALARY):
+    """Custo anual para a empresa: salário + TSU + seguro + subsídio de refeição."""
+    return salary * (1 + EMPLOYER_SSC + ACCIDENT_INSURANCE) + MEAL_ALLOWANCE * WORKING_DAYS
+
+
+def hourly_cost(salary=ANNUAL_GROSS_SALARY):
+    """€ por hora de trabalho (custo para a empresa ÷ horas trabalhadas por ano)."""
+    return employer_cost(salary) / (WORKING_DAYS * HOURS_PER_DAY)
 
 
 def count(cls, node):
@@ -129,6 +151,15 @@ class TechnicalDebt:
     dev_cost: int               # minutos estimados para escrever o programa
     ratio: float
     rating: str
+    eur_per_hour: float = field(default_factory=hourly_cost)
+
+    @property
+    def principal_eur(self):
+        return self.principal / 60 * self.eur_per_hour
+
+    @property
+    def dev_cost_eur(self):
+        return self.dev_cost / 60 * self.eur_per_hour
 
 
 @dataclass
@@ -157,20 +188,28 @@ def function_metrics(f):
     )
 
 
-def technical_debt(findings, funcs, ncloc_total):
-    """Principal = Σ custo(smell) + Σ_funções max(0, CC − 10) × 1 min
+def complexity_cost(cc):
+    """S1541: 10 min + 1 min por ponto acima de 10 (0 se CC ≤ 10)."""
+    if cc <= CC_THRESHOLD:
+        return 0
+    return CC_COST_OFFSET + (cc - CC_THRESHOLD) * CC_COST_PER_POINT
+
+
+def technical_debt(findings, funcs, ncloc_total, salary=ANNUAL_GROSS_SALARY):
+    """Principal = Σ custo(finding) + Σ_funções custo(CC)        (minutos, tempos do SonarQube)
     TD ratio  = principal / (NCLOC × 30 min);  rating A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E.
+    Em euros: minutos ÷ 60 × custo de uma hora de trabalho para a empresa (`hourly_cost`).
     O juro (esforço extra de manutenção) não é mensurável estaticamente."""
-    smells_min = sum(BY_CODE[f.code].cost for f in findings)
-    cc_min = sum(max(0, fm.cc - CC_THRESHOLD) * CC_COST_PER_POINT for fm in funcs)
+    smells_min = sum(finding_cost(f) for f in findings)
+    cc_min = sum(complexity_cost(fm.cc) for fm in funcs)
     principal = smells_min + cc_min
     dev = max(1, ncloc_total * DEV_COST_PER_LINE)
     ratio = principal / dev
     rating = next((r for limit, r in RATINGS if ratio <= limit), "E")
-    return TechnicalDebt(smells_min, cc_min, principal, dev, ratio, rating)
+    return TechnicalDebt(smells_min, cc_min, principal, dev, ratio, rating, hourly_cost(salary))
 
 
-def analyze(prog, source=None):
+def analyze(prog, source=None, salary=ANNUAL_GROSS_SALARY):
     ctx = Context(prog)
     funcs = [function_metrics(f) for f in ctx.functions.values()]
     findings = detect(prog)
@@ -183,7 +222,7 @@ def analyze(prog, source=None):
         halstead=halstead(prog),
         findings=findings,
         smells=Counter(f.code for f in findings),
-        td=technical_debt(findings, funcs, nc),
+        td=technical_debt(findings, funcs, nc, salary),
     )
     return report
 
@@ -192,8 +231,10 @@ def analyze(prog, source=None):
 
 def format_td(td):
     hours = td.principal / 60
-    return (f"{td.principal} min ({hours:.1f} h) = {td.smells_minutes} smells + "
-            f"{td.complexity_minutes} complexidade | TD ratio {td.ratio:.1%} | rating {td.rating}")
+    return (f"{td.principal} min ({hours:.1f} h, {td.principal_eur:.2f} €) = "
+            f"{td.smells_minutes} smells + {td.complexity_minutes} complexidade | "
+            f"TD ratio {td.ratio:.1%} | rating {td.rating}\n"
+            f"  (a {td.eur_per_hour:.2f} €/h, custo para a empresa de uma hora de um engenheiro de software)")
 
 
 def format_report(r):
@@ -214,7 +255,9 @@ def format_report(r):
         for s in SMELLS:
             fs = [f for f in r.findings if f.code == s.code]
             if fs:
-                lines.append(f"  {s.code:<4}{s.name} x{len(fs)} ({s.cost} min cada)")
+                rule = f", SonarQube {s.sonar}" if s.sonar else ""
+                lines.append(f"  {s.code:<4}{s.name} x{len(fs)} = {sum(map(finding_cost, fs))} min "
+                             f"({cost_label(s)}{rule})")
                 for f in fs:
                     where = f"[{f.function}] " if f.function else ""
                     lines.append(f"        {where}{f.detail}")

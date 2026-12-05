@@ -14,6 +14,7 @@ Uso (a partir de src, com o venv ativo):
                                                confirma que original / injetado / refatorado
                                                imprimem o mesmo
   python main.py --refactor --readability <f>  junta o Rename (SI) e o Name the Constant (MN)
+  python main.py --analyze --salary 48000 <f>  TD em euros com outro salário bruto anual
 """
 
 import argparse
@@ -25,7 +26,7 @@ from pathlib import Path
 from parsy import ParseError
 
 from interpreter import SDVMRuntimeError, outcome, run
-from metrics import analyze, format_report
+from metrics import ANNUAL_GROSS_SALARY, analyze, format_report
 from parser_sdvm import program
 from pretty_printer import pretty
 from smells import BY_CODE, inject, refactor
@@ -119,20 +120,21 @@ def injected(ast, n, seed):
     return new, log, header
 
 
-def compare(ast, text, n, seed, readability=False):
-    rows = [("original", analyze(ast, text))]
+def compare(ast, text, n, seed, readability=False, salary=ANNUAL_GROSS_SALARY):
+    rows = [("original", analyze(ast, text, salary))]
     if n:
         ast, log, _ = injected(ast, n, seed)
-        rows.append((f"injetado ({len(log)})", analyze(ast)))
-    rows.append(("refatorado", analyze(refactor(ast))))
+        rows.append((f"injetado ({len(log)})", analyze(ast, salary=salary)))
+    rows.append(("refatorado", analyze(refactor(ast), salary=salary)))
     if readability:
-        rows.append(("refat. + legib.", analyze(refactor(ast, readability=True))))
+        rows.append(("refat. + legib.", analyze(refactor(ast, readability=True), salary=salary)))
 
-    print(f"{'versão':<16}{'NCLOC':>6}{'CC':>5}{'smells':>8}{'TD (min)':>10}{'ratio':>8}{'rating':>8}")
+    print(f"{'versão':<16}{'NCLOC':>6}{'CC':>5}{'smells':>8}{'TD (min)':>10}{'TD (€)':>9}"
+          f"{'ratio':>8}{'rating':>8}")
     for name, r in rows:
         cc = sum(f.cc for f in r.functions)
         print(f"{name:<16}{r.ncloc:>6}{cc:>5}{len(r.findings):>8}{r.td.principal:>10}"
-              f"{r.td.ratio:>8.1%}{r.td.rating:>8}")
+              f"{r.td.principal_eur:>9.2f}{r.td.ratio:>8.1%}{r.td.rating:>8}")
     print()
     for name, r in rows:
         smells = ", ".join(f"{c}x{k}" for c, k in sorted(r.smells.items())) or "-"
@@ -189,9 +191,13 @@ def main(argv):
                     help="com --refactor/--compare/--verify: junta o Rename (SI) e o Name the Constant (MN)")
     ap.add_argument("--inject", type=int, metavar="N", help="injeta N smells aleatórios")
     ap.add_argument("--seed", type=int, default=0, help="semente da injeção (reprodutível)")
+    ap.add_argument("--salary", type=float, default=ANNUAL_GROSS_SALARY, metavar="EUR",
+                    help=f"salário bruto anual para o TD em euros (por omissão {ANNUAL_GROSS_SALARY})")
     ap.add_argument("files", nargs="*")
     args = ap.parse_args(argv)
 
+    if args.salary <= 0:
+        ap.error("--salary exige um valor positivo")
     if args.inject is not None:
         if args.inject < 0:
             ap.error("--inject exige um número não negativo")
@@ -213,12 +219,14 @@ def main(argv):
         ast, text = loaded
         if args.analyze:
             print(f"=== {path}")
-            print(format_report(analyze(ast, text)))
+            print(format_report(analyze(ast, text, args.salary)))
         elif args.refactor:
             new = refactor(ast, readability=args.readability)
             print(pretty(new), end="")
-            before, after = analyze(ast, text).td, analyze(new).td
-            print(f"// TD: {before.principal} -> {after.principal} min "
+            before = analyze(ast, text, args.salary).td
+            after = analyze(new, salary=args.salary).td
+            print(f"// TD: {before.principal} -> {after.principal} min, "
+                  f"{before.principal_eur:.2f} -> {after.principal_eur:.2f} € "
                   f"(rating {before.rating} -> {after.rating})")
         elif args.run:
             ok = run_program(ast, args.stdin) and ok
@@ -227,7 +235,7 @@ def main(argv):
             ok = verify(ast, args.inject or 0, args.seed, args.stdin, args.readability) and ok
         elif args.compare:
             print(f"=== {path}")
-            compare(ast, text, args.inject or 0, args.seed, args.readability)
+            compare(ast, text, args.inject or 0, args.seed, args.readability, args.salary)
         elif args.inject is not None:
             new, _, header = injected(ast, args.inject, args.seed)
             print(header)

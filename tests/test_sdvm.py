@@ -13,16 +13,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+import experiments                                         # noqa: E402
 from ast_sdvm import *                                     # noqa: E402
+from experiments import INPUTS                             # noqa: E402
 from interpreter import (                                   # noqa: E402
     SDVMRuntimeError, StepLimitExceeded, outcome, run, same_behaviour,
 )
 from main import main as cli_main                          # noqa: E402
-from metrics import analyze, cyclomatic, halstead           # noqa: E402
+from metrics import (                                       # noqa: E402
+    analyze, complexity_cost, cyclomatic, employer_cost, halstead, hourly_cost,
+)
 from parser_sdvm import program                             # noqa: E402
 from pretty_printer import pretty                           # noqa: E402
 from pyztrategic.strategy import StrategicError             # noqa: E402
-from smells import detect, inject, refactor, rename_identifier   # noqa: E402
+from smells import (                                        # noqa: E402
+    SMELLS, detect, finding_cost, inject, refactor, rename_identifier,
+)
 from strategies_ext import (                                # noqa: E402
     WorkerError, collect, fail, once_randomTP, to_sdvm_zipper, tp, tu,
 )
@@ -30,9 +36,7 @@ from strategies_ext import (                                # noqa: E402
 EXAMPLES = sorted(p for p in (ROOT / "spec" / "examples").iterdir() if p.is_file())
 AUTO = {"RB", "CI", "DC", "IB", "RA", "SA", "UV"}
 
-# Input de cada exemplo que lê do teclado (os outros não precisam) e o output esperado.
-INPUTS = {"even_or_odd": "7", "factorial": "5", "io_and_void": "42", "leap_year": "2024",
-          "prime_check": "13", "reverse_number": "1234"}
+# Output esperado de cada exemplo (o input dos que leem do teclado está em experiments.INPUTS).
 EXPECTED = {
     "array_maximum": ["12"], "arrays_and_sum": ["30"], "control_flow": ["42"],
     "even_or_odd": ["odd"], "factorial": ["120"],
@@ -165,6 +169,20 @@ class Smells(unittest.TestCase):
         out = refactored("bool f(int a) { if (a > 0) { return true; } else { return false; } }")
         self.assertIn("return a > 0;", out)
 
+    def test_nested_block(self):
+        src = "int main() { int a = 1; { print(a); a = 2; } print(a); return 0; }"
+        self.assertIn("NB", codes(src))
+        self.assertEqual(body(src), "int main() { int a = 1; print(a); a = 2; print(a); return 0; }")
+        self.assertTrue(same_behaviour(parse(src), refactor(parse(src))))
+        # um bloco com declarações tem um âmbito próprio: não se mexe
+        scoped = "int x = 1; int main() { { int x = 2; print(x); } print(x); return 0; }"
+        self.assertNotIn("NB", codes(scoped))
+        self.assertEqual(refactor(parse(scoped)), parse(scoped))
+
+    def test_identical_branches_leave_no_nested_block(self):
+        out = body("int main() { int n = 4; if (n > 3) { print(n); } else { print(n); } return 0; }")
+        self.assertEqual(out, "int main() { int n = 4; print(n); return 0; }")
+
     def test_dead_code_outside_block(self):
         src = ("int main() { int a = 1; if (a > 0) if (false) print(1); "
                "if (a > 0) while (false) print(2); "
@@ -242,9 +260,22 @@ class InjectionAndRefactoring(unittest.TestCase):
                     self.assertGreater(analyze(smelly).td.principal, analyze(ast).td.principal)
                     self.assertEqual(refactor(smelly), ast)
 
+    def test_identical_branches_condition_uses_defined_variables(self):
+        # `n` só tem valor depois do read (não tem inicializador): não pode ir para a condição
+        no_candidate = parse("int main() { int n; read(n); print(n); return 0; }")
+        self.assertEqual(inject(no_candidate, 1, random.Random(0), codes={"IB"})[1], [])
+        # `total` tem inicializador e é declarada antes: serve
+        ok = parse("int main() { int total = 3; print(total); return 0; }")
+        smelly, log = inject(ok, 1, random.Random(0), codes={"IB"})
+        self.assertEqual(log, ["IB"])
+        self.assertIn("if (total > 0)", pretty(smelly))
+        self.assertEqual(refactor(smelly), ok)
+
     def test_injection_is_reproducible(self):
         ast = parse((ROOT / "spec/examples/prime_check").read_text())
-        self.assertEqual(inject(ast, 5, random.Random(1)), inject(ast, 5, random.Random(1)))
+        first = inject(ast, 5, random.Random(1))
+        second = inject(ast, 5, random.Random(1))
+        self.assertEqual(first, second)
 
 
 class Metrics(unittest.TestCase):
@@ -270,7 +301,30 @@ class Metrics(unittest.TestCase):
         self.assertEqual(td.principal, 5)                      # um RA
         self.assertEqual(td.dev_cost, 3 * 30)                  # 3 linhas pretty-printed
         self.assertEqual(td.rating, "B")                       # 5/90 = 5.6%
-        self.assertEqual(analyze(parse("int f(int a) { return a * 1; }")).td.principal, 15)  # + 2 SI
+        self.assertEqual(analyze(parse("int f(int a) { return a * 1; }")).td.principal, 9)   # + 2 SI × 2
+
+    def test_costs_come_from_sonarqube(self):
+        """Todos os smells têm a regra equivalente do SonarQube, exceto RA (não existe)."""
+        self.assertEqual({s.code for s in SMELLS if not s.sonar}, {"RA"})
+        # custos lineares, como as regras "linear with offset" do SonarQube
+        ms = [f for f in detect(parse('int main() { print("x"); print("x"); print("x"); return 0; }'))
+              if f.code == "MS"]
+        self.assertEqual([finding_cost(f) for f in ms], [2 + 2 * 2])          # S1192: 2 repetições
+        cx = [f for f in detect(parse("int f(bool a) { if (a && a || a && a || a) return 1; return 0; }"))
+              if f.code == "CX"]
+        self.assertEqual([finding_cost(f) for f in cx], [5 + 1 * 2])          # S1067: 4 operadores
+        self.assertEqual([complexity_cost(cc) for cc in (1, 10, 11, 13)], [0, 0, 11, 13])   # S1541
+
+    def test_technical_debt_in_euros(self):
+        # 34 000 € × (1 + 23,75% TSU + 1% seguro) + 10,46 € × 230 dias, ÷ 1840 h
+        self.assertAlmostEqual(employer_cost(), 44820.8)
+        self.assertAlmostEqual(hourly_cost(), 44820.8 / 1840)
+        td = analyze(parse("int twice(int value) { return value * 1; }")).td
+        self.assertAlmostEqual(td.principal_eur, 5 / 60 * hourly_cost())
+        self.assertAlmostEqual(td.dev_cost_eur, 90 / 60 * hourly_cost())
+        td48 = analyze(parse("int twice(int value) { return value * 1; }"), salary=48_000).td
+        self.assertGreater(td48.principal_eur, td.principal_eur)
+        self.assertEqual(td48.principal, td.principal)                      # os minutos não mudam
 
 
 def output(src, stdin=""):
@@ -326,7 +380,14 @@ class Interpreter(unittest.TestCase):
     def test_runtime_errors(self):
         for src in ("int main() { print(1 / 0); return 0; }",
                     "int main() { int a[2]; print(a[2]); return 0; }",
-                    "int main() { int n; read(n); return 0; }"):
+                    "int main() { int n; read(n); return 0; }",
+                    # break/continue fora de um ciclo (não podem escapar como exceção interna)
+                    "int main() { break; return 0; }",
+                    "int main() { continue; return 0; }",
+                    # ... nem atravessar uma chamada e interromper o ciclo de quem chamou
+                    "void g() { break; } int main() { while (true) { g(); } return 0; }",
+                    # converter infinito para int (em C é indefinido)
+                    "int main() { double x = 1.0e308; print((int) (x * 10.0)); return 0; }"):
             with self.subTest(src), self.assertRaises(SDVMRuntimeError):
                 run(parse(src))
 
@@ -437,6 +498,51 @@ class PreservesBehaviour(unittest.TestCase):
                 self.assertTrue(same_behaviour(ast, refactor(ast, readability=True)))
 
 
+class HandwrittenExamples(unittest.TestCase):
+    """examples/: programas escritos com smells de propósito (para a demonstração)."""
+
+    def test_inventory_has_every_structural_smell(self):
+        found = {f.code for f in detect(experiments.load(ROOT / "examples" / "inventory.sdvm"))}
+        self.assertLessEqual({"LF", "LP", "DN", "GM", "MN", "MS", "SI", "CX", "DUP"}, found)
+
+    def test_statistics_has_every_automatic_smell_and_gets_clean(self):
+        ast = experiments.load(ROOT / "examples" / "statistics.sdvm")
+        self.assertLessEqual(AUTO, {f.code for f in detect(ast)})
+        clean = refactor(ast, readability=True)
+        self.assertEqual(detect(clean), [])
+        self.assertTrue(same_behaviour(ast, clean))
+
+    def test_refactoring_keeps_the_output(self):
+        for path in experiments.OUR_EXAMPLES:
+            with self.subTest(path.name):
+                ast = experiments.load(path)
+                self.assertEqual(outcome(ast)[0], "ok")
+                self.assertTrue(same_behaviour(ast, refactor(ast)))
+                self.assertTrue(same_behaviour(ast, refactor(ast, readability=True)))
+
+
+class Experiments(unittest.TestCase):
+    """As experiências do relatório correm (versão pequena: 2 programas, 1 seed)."""
+
+    def test_tables(self):
+        few = experiments.SPEC_EXAMPLES[:2]
+        self.assertIn("| array_maximum |", experiments.exp_metrics(few))
+        injection = experiments.exp_injection(few, seeds=1, ns=(0, 3))
+        self.assertEqual(injection.count("| 100% | 100% |"), 2)
+        self.assertIn("| UV | Unused Variable |", experiments.exp_per_smell(few, seeds=1))
+        self.assertIn("refatorado == original: sim", experiments.exp_timeline(few[0], n=3))
+        self.assertIn("| statistics | + legibilidade | 0 |", experiments.exp_handwritten(experiments.OUR_EXAMPLES))
+        self.assertIn("| mediana | 34 000 | 44 821 | 24.36 | 12.18 |",
+                      experiments.exp_salaries(experiments.OUR_EXAMPLES))
+
+    def test_cli(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = experiments.main(["--only", "metrics"])
+        self.assertEqual(rc, 0)
+        self.assertIn("## Métricas dos exemplos da spec", buf.getvalue())
+
+
 class CLI(unittest.TestCase):
     def test_inject_with_incompatible_mode_errors(self):
         sample = str(EXAMPLES[0])
@@ -465,6 +571,51 @@ class CLI(unittest.TestCase):
             rc = cli_main(["--compare", "--readability", str(ROOT / "spec/examples/prime_check")])
         self.assertEqual(rc, 0)
         self.assertIn("refat. + legib.", buf.getvalue())
+
+    @staticmethod
+    def run_cli(*argv):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cli_main(list(argv))
+        return rc, buf.getvalue()
+
+    def test_every_mode(self):
+        stats = str(ROOT / "examples" / "statistics.sdvm")
+        cases = [
+            (["--analyze", stats], "Technical Debt: 78 min (1.3 h, 31.67 €)"),
+            (["--analyze", "--salary", "48000", stats], "Technical Debt: 78 min (1.3 h, 44.01 €)"),
+            (["--refactor", stats], "// TD: 78 -> 15 min, 31.67 -> 6.09 € (rating B -> A)"),
+            (["--refactor", "--readability", stats], "// TD: 78 -> 0 min"),
+            (["--compare", stats], "TD (€)"),
+            (["--inject", "2", "--seed", "1", stats], "// 2 smells injetados (seed 1)"),
+            (["--pretty", stats], "bool is_positive(int value) {"),
+            (["--run", str(ROOT / "spec/examples/factorial"), "--stdin", "5"], "// main devolveu 0"),
+            (["--verify", "--inject", "3", stats], "refatorado"),
+            ([str(ROOT / "spec/examples/factorial")], "FuncDef"),          # imprime a AST
+            (["--all"], "15/15 exemplos reconhecidos"),
+        ]
+        for argv, expected in cases:
+            with self.subTest(argv[0]):
+                rc, out = self.run_cli(*argv)
+                self.assertEqual(rc, 0)
+                self.assertIn(expected, out)
+
+    def test_errors(self):
+        rc, out = self.run_cli("--analyze", str(ROOT / "nao_existe.sdvm"))
+        self.assertEqual((rc, "o ficheiro não existe" in out), (1, True))
+        bad = Path(__file__).resolve().parent / "_sintaxe_errada.sdvm"
+        bad.write_text("int main( { return 0; }", encoding="utf-8")
+        try:
+            rc, out = self.run_cli("--analyze", str(bad))
+            self.assertEqual((rc, "erro de sintaxe" in out), (1, True))
+        finally:
+            bad.unlink()
+        rc, out = self.run_cli("--run", str(ROOT / "spec/examples/factorial"))     # falta o input
+        self.assertEqual((rc, "erro de execução" in out), (1, True))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_main([]), 2)                                       # sem ficheiros
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli_main(["--analyze", "--salary", "0", str(EXAMPLES[0])])               # salário inválido
 
 
 if __name__ == "__main__":

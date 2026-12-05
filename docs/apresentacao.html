@@ -1,0 +1,1682 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MES · Smells, refactoring e Technical Debt para o SDVM · Grupo 4</title>
+<meta name="description" content="Apresentação final do trabalho prático de Manutenção e Evolução de Software 2026/27 (Grupo 4): parser da linguagem SDVM, catálogo de 17 smells, eliminação, injeção aleatória com once_randomTP, métricas, Technical Debt em minutos e em euros, e SonarQube.">
+<style>
+/* -----------------------------------------------------------------------------
+   Diapositivos de 1600 × 900 que escalam para caber no ecrã.
+   Teclas: → ← (navegar) · P (vista do apresentador) · N (notas) · O (visão geral)
+           S (cronómetro) · B (ecrã preto) · F (ecrã inteiro) · ? (ajuda)
+   Imprimir (Ctrl+P) gera um PDF com um diapositivo por página.
+----------------------------------------------------------------------------- */
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{
+  --paper:#FBFAF7; --card:#FFFFFF; --ink:#15171C; --ink-2:#3A3F48; --muted:#6A707B; --line:#E3E0D9; --line-2:#EFEDE8;
+  --accent:#3D4FC4; --accent-ink:#2C3A99; --accent-soft:#E8EBFB; --accent-line:#C3CAF2;
+  --sys:#1E5CC0; --sys-ink:#163F86; --sys-soft:#E5EDFB; --sys-line:#BFD2F4;
+  --ok:#16803C; --ok-ink:#0F5C2B; --ok-soft:#E0F3E7; --ok-line:#A9DBBB;
+  --fail:#B4261D; --fail-ink:#8A1C15; --fail-soft:#FBE6E4; --fail-line:#F0B9B4;
+  --idle:#5B6472; --idle-soft:#EDEEF1; --idle-line:#CDD1D8;
+  --night:#111318;
+  --display:"Segoe UI Variable Display","Segoe UI",-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Arial,sans-serif;
+  --text:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;
+  --mono:"Cascadia Mono","SF Mono",ui-monospace,Consolas,"Liberation Mono",monospace;
+}
+html,body{height:100%;margin:0}
+body{background:var(--night);overflow:hidden;font-family:var(--text);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+button{font:inherit;color:inherit}
+
+/* ---------- palco ---------- */
+.viewport{position:fixed;inset:0}
+.stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform:translate(-50%,-50%) scale(var(--scale,1));transform-origin:center;cursor:default}
+.slide{position:absolute;inset:0;overflow:hidden;background:var(--paper);color:var(--ink);font-size:24px;line-height:1.4;
+  padding:60px 88px 100px;opacity:0;visibility:hidden;transform:translateX(18px);
+  transition:opacity .38s ease,transform .38s ease,visibility 0s linear .38s}
+.slide.is-active{opacity:1;visibility:visible;transform:none;transition:opacity .38s ease,transform .38s ease,visibility 0s}
+.slide.is-past{transform:translateX(-18px)}
+.notes{display:none}
+@media (prefers-reduced-motion:reduce){.slide,.slide.is-active{transition:none;transform:none}}
+
+/* ---------- tipografia ---------- */
+.kicker{display:flex;align-items:center;gap:14px;font:600 17px/1 var(--text);letter-spacing:.14em;text-transform:uppercase;color:var(--accent-ink)}
+.kicker__num{display:inline-grid;place-items:center;min-width:34px;height:34px;padding:0 8px;border-radius:9px;background:var(--accent);color:#fff;letter-spacing:0;font-weight:700}
+.kicker__time{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;color:var(--muted);letter-spacing:.04em;text-transform:none;font-weight:600;font-size:15px;background:var(--card)}
+h1,h2,h3{font-family:var(--display);margin:0;color:var(--ink)}
+.title{font-weight:700;font-size:50px;line-height:1.08;letter-spacing:-.022em;margin-top:18px;max-width:1360px}
+.lead{font-size:23px;line-height:1.45;color:var(--ink-2);margin:14px 0 0;max-width:1240px}
+.id{font-family:var(--mono);font-weight:600;letter-spacing:-.01em;white-space:nowrap}
+.muted{color:var(--muted)}
+.small{font-size:17px}
+.nw{white-space:nowrap}
+q{quotes:"“" "”"}
+.icon{width:1em;height:1em;flex:none;display:inline-block;vertical-align:-.14em}
+
+/* ---------- componentes ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px 28px}
+.label{font:700 13.5px/1.2 var(--text);letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+.tag{display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;font:600 15px/1.35 var(--text);background:var(--idle-soft);color:var(--ink-2);white-space:nowrap}
+.tag--accent{background:var(--accent-soft);color:var(--accent-ink)}
+.tag--sys{background:var(--sys-soft);color:var(--sys-ink)}
+.tag--ok{background:var(--ok-soft);color:var(--ok-ink)}
+.tag--line{background:transparent;border:1px solid var(--line)}
+.pass{display:inline-flex;align-items:center;gap:6px;color:var(--ok-ink);font-weight:700}
+.pass .icon{color:var(--ok)}
+
+/* rodapé gerado em cada diapositivo */
+.foot{position:absolute;left:88px;right:88px;bottom:30px;height:30px;display:flex;align-items:center;gap:28px;font-size:15px;color:var(--muted)}
+.foot__brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.foot__brand b{color:var(--ink-2);font-weight:700}
+.foot__track{flex:1;display:flex;gap:6px;max-width:660px;margin-left:auto}
+.foot__seg{position:relative;height:6px;border-radius:3px;background:var(--line)}
+.foot__seg span{position:absolute;top:11px;left:0;font-size:13px;letter-spacing:.01em;white-space:nowrap;color:var(--muted)}
+.foot__seg.is-done{background:#C3CAF2}
+.foot__seg.is-current{background:var(--accent)}
+.foot__seg.is-current span{color:var(--accent-ink);font-weight:700}
+.foot__appendix{margin-left:auto;font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:13px}
+.foot__num{font-family:var(--mono);font-size:15px;color:var(--ink-2);min-width:64px;text-align:right}
+
+/* ---------- capa ---------- */
+.s-cover{padding:0;background:radial-gradient(1200px 700px at 88% 30%,#EEF0FD 0%,rgba(238,240,253,0) 60%),var(--paper)}
+.s-cover__band{position:absolute;left:0;top:0;bottom:0;width:22px;background:var(--accent)}
+.s-cover__inner{position:absolute;inset:0;padding:78px 88px 70px 120px;display:grid;grid-template-columns:720px 1fr;column-gap:56px}
+.s-cover__uni{font-size:17px;color:var(--muted);line-height:1.5}
+.s-cover__uni b{color:var(--ink-2)}
+.s-cover__kicker{margin-top:92px}
+.s-cover h1{font-size:84px;line-height:1.0;letter-spacing:-.035em;font-weight:700;margin-top:20px}
+.s-cover h1 em{font-style:normal;color:var(--accent)}
+.s-cover__sub{font-size:25px;line-height:1.45;color:var(--ink-2);margin-top:26px;max-width:640px}
+.s-cover__team{margin-top:34px;display:grid;grid-template-columns:repeat(2,max-content);gap:10px 44px;font-size:21px}
+.s-cover__team span{white-space:nowrap}
+.s-cover__team small{font-family:var(--mono);font-size:14px;color:var(--muted);margin-left:7px}
+.s-cover__group{margin-top:18px;display:flex;gap:10px}
+.agenda{grid-column:1 / -1;align-self:end;display:flex;gap:10px}
+.agenda__item{border-top:6px solid var(--line);padding-top:14px}
+.agenda__item b{display:block;font:700 15px/1 var(--mono);color:var(--accent-ink);letter-spacing:.04em}
+.agenda__item span{display:block;margin-top:8px;font-size:21px;font-weight:600}
+.agenda__item i{font-style:normal;color:var(--muted);font-weight:500}
+.agenda__item:nth-child(1){flex:3;border-color:var(--accent)}
+.agenda__item:nth-child(2){flex:2;border-color:#7A87DB}
+.agenda__item:nth-child(3){flex:5;border-color:#C3CAF2}
+
+
+/* =============================================================================
+   Componentes base
+============================================================================= */
+
+/* capa: motivo com o antes e o depois */
+.s-cover__inner{grid-template-columns:740px 1fr}
+.s-cover h1{font-size:76px}
+.motif{align-self:center;justify-self:end;width:600px;display:flex;flex-direction:column;gap:16px;margin-top:30px}
+.motif__card{border-radius:20px;background:#171A21;color:#C9D0DC;padding:20px 24px;box-shadow:0 30px 60px -24px rgba(24,20,10,.35),0 0 0 1px rgba(0,0,0,.08)}
+.motif__head{display:flex;justify-content:space-between;align-items:center;font:600 14px/1 var(--mono);color:#8D96A6}
+.motif__head b{color:#fff;font-family:var(--text);font-size:15px;letter-spacing:.02em}
+.motif__rows{display:grid;grid-template-columns:120px 1fr 76px;gap:10px 14px;align-items:center;margin-top:16px;font:600 14px/1 var(--mono)}
+.motif__bar{height:14px;border-radius:7px;background:#2A2F39;position:relative;overflow:hidden}
+.motif__bar i{position:absolute;left:0;top:0;bottom:0;border-radius:7px}
+.motif__bar i.b{background:#E0664F}
+.motif__bar i.a{background:#3DBE74}
+.motif__val{text-align:right;color:#fff}
+.motif__run{display:flex;align-items:center;gap:14px;margin-top:6px}
+.motif__run .pct{font:700 30px/1 var(--display);color:#fff}
+.motif__prog{flex:1;height:10px;border-radius:5px;background:#2A2F39;overflow:hidden}
+.motif__prog i{display:block;height:100%;width:62%;background:linear-gradient(90deg,#2B6CEB,#5B9BFF)}
+.motif__btn{padding:6px 12px;border-radius:8px;border:1px solid #3A3F4A;font-size:13px;color:#E7EAF0}
+.motif__note{margin-top:10px;font-size:13.5px;color:#8D96A6}
+.agenda__item:nth-child(1){flex:3;border-color:var(--accent)}
+.agenda__item:nth-child(2){flex:2;border-color:#5A6AD0}
+.agenda__item:nth-child(3){flex:2;border-color:#7A87DB}
+.agenda__item:nth-child(4){flex:3;border-color:#9CA6E6}
+.agenda__item:nth-child(5){flex:5;border-color:#C3CAF2}
+.agenda__item span{font-size:19px}
+.agenda__who{display:block;margin-top:6px;font-style:normal;font-size:15px;color:var(--muted)}
+
+/* grelhas genéricas */
+.cols{display:grid;gap:24px;margin-top:30px}
+.cols--2{grid-template-columns:1fr 1fr}
+.cols--2-1{grid-template-columns:1.45fr 1fr}
+.cols--1-2{grid-template-columns:1fr 1.45fr}
+.cols--3{grid-template-columns:repeat(3,1fr)}
+.card h3{font-size:24px;line-height:1.22;font-weight:650;letter-spacing:-.01em}
+.card p{margin:8px 0 0;font-size:18.5px;line-height:1.45;color:var(--ink-2)}
+.card--accent{border:2px solid var(--accent);box-shadow:0 18px 40px -26px rgba(61,79,196,.55)}
+.card--sys{border:2px solid var(--sys)}
+.card--muted{background:#F6F5F1}
+.card__top{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.card__top .id{font-size:17px;color:var(--accent-ink)}
+ul.bul{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:9px}
+ul.bul li{position:relative;padding-left:24px;font-size:18.5px;line-height:1.42;color:var(--ink-2)}
+ul.bul li::before{content:"";position:absolute;left:4px;top:.62em;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+ul.bul--sys li::before{background:var(--sys)}
+ul.bul--ok li::before{background:var(--ok)}
+ul.bul b{color:var(--ink);font-weight:650}
+
+/* 2: arquitetura de base */
+.flow{position:relative;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px 26px 22px}
+.flow__row{display:flex;align-items:center;gap:10px}
+.flow__row + .flow__row{margin-top:18px}
+.node{flex:none;min-width:120px;padding:12px 14px;border-radius:12px;background:var(--idle-soft);border:1px solid var(--idle-line);font:600 16.5px/1.2 var(--mono);text-align:center;color:var(--ink)}
+.node small{display:block;font:500 13px/1.3 var(--text);color:var(--muted);margin-top:4px}
+.node--hot{background:var(--fail-soft);border-color:var(--fail-line);color:var(--fail-ink)}
+.node--hot small{color:var(--fail-ink)}
+.node--q{background:#F3F1EC;border-style:dashed}
+.arr{flex:1;min-width:18px;height:2px;background:var(--idle-line);position:relative}
+.arr::after{content:"";position:absolute;right:-1px;top:-5px;border:6px solid transparent;border-left:8px solid var(--idle-line);border-right:0}
+.arr--hot{background:var(--fail)}
+.arr--hot::after{border-left-color:var(--fail)}
+.flow__lab{font:700 12.5px/1 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
+.issue{display:grid;grid-template-columns:44px 1fr;gap:14px;padding:16px 18px;border-radius:16px;background:var(--fail-soft);border:1px solid var(--fail-line)}
+.issue + .issue{margin-top:14px}
+.issue__n{width:44px;height:44px;border-radius:50%;background:var(--fail);color:#fff;display:grid;place-items:center;font:700 20px/1 var(--display)}
+.issue h3{font-size:21px;line-height:1.25;font-weight:650;color:var(--fail-ink)}
+.issue p{margin:6px 0 0;font-size:17px;line-height:1.42;color:#5A1712}
+.issue .id{font-size:14.5px;color:var(--fail-ink)}
+.patterns{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+
+/* 3: escolha */
+table.cand{width:100%;border-collapse:collapse;font-size:17px;line-height:1.35;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+table.cand th{text-align:left;font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:11px 14px;background:var(--idle-soft)}
+table.cand td{padding:8px 14px;border-top:1px solid var(--line-2);color:var(--ink-2);vertical-align:top}
+table.cand td:first-child{font:700 15px/1.4 var(--mono);color:var(--muted);width:56px}
+table.cand tr.is-pick td{background:var(--accent-soft);color:#1F2766}
+table.cand tr.is-pick td:first-child{color:var(--accent-ink)}
+.lvl{display:inline-block;min-width:62px;padding:2px 9px;border-radius:999px;font:600 14px/1.5 var(--text);text-align:center}
+.lvl--h{background:var(--ok-soft);color:var(--ok-ink)}
+.lvl--m{background:var(--idle-soft);color:var(--ink-2)}
+.lvl--l{background:var(--fail-soft);color:var(--fail-ink)}
+.prio{display:flex;flex-direction:column;gap:14px}
+.prio__item{display:grid;grid-template-columns:54px 1fr;gap:16px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.prio__n{width:54px;height:54px;border-radius:14px;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 26px/1 var(--display)}
+.prio__item h3{font-size:21px;line-height:1.25;font-weight:650}
+.prio__item p{margin:5px 0 0;font-size:16.5px;line-height:1.42;color:var(--ink-2)}
+
+/* 4: quantificação */
+table.q{width:100%;border-collapse:collapse;font-size:17.5px;line-height:1.35;margin-top:12px}
+table.q th{text-align:left;font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:9px 10px;border-bottom:2px solid var(--line)}
+table.q td{padding:10px 10px;border-bottom:1px solid var(--line-2);vertical-align:top;color:var(--ink-2)}
+table.q td:first-child{font:700 16px/1.35 var(--mono);color:var(--ink);white-space:nowrap}
+table.q td.base{color:var(--fail-ink);font-weight:650}
+table.q td.tgt{color:var(--ok-ink);font-weight:650;white-space:nowrap}
+table.q td.min{white-space:nowrap}
+.src{margin-top:12px;font-size:15.5px;line-height:1.45;color:var(--muted)}
+.ctl{margin-top:22px;display:grid;grid-template-columns:240px 1fr;gap:18px;align-items:center;padding:16px 20px;border-radius:16px;background:var(--sys-soft);border:1px solid var(--sys-line)}
+.ctl b{font:700 20px/1.2 var(--display);color:var(--sys-ink)}
+.ctl p{margin:0;font-size:17px;line-height:1.45;color:#10305F}
+
+/* 5: táticas */
+.tat{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:26px}
+.tat__col h3{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:650;margin-bottom:12px}
+.tat__list{display:flex;flex-direction:column;gap:9px}
+.tat__item{display:grid;grid-template-columns:84px 1fr 66px;gap:12px;align-items:center;padding:11px 14px;border-radius:13px;background:var(--card);border:1px solid var(--line);font-size:17px;line-height:1.35;color:var(--ink-2)}
+.tat__item .id{font-size:14.5px;color:var(--muted)}
+.tat__item .cls{justify-self:end;font:700 13.5px/1 var(--mono);padding:6px 9px;border-radius:8px;background:var(--idle-soft);color:var(--ink-2)}
+.tat__item.is-pick{background:var(--ok-soft);border-color:var(--ok-line);color:#0D3F1F}
+.tat__item.is-pick .id{color:var(--ok-ink)}
+.tat__item.is-pick .cls{background:var(--ok);color:#fff}
+.tat__item.is-c{background:var(--fail-soft);border-color:var(--fail-line);color:var(--fail-ink)}
+.tat__item.is-c .cls{background:var(--fail);color:#fff}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-size:15.5px;color:var(--muted)}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:14px;height:14px;border-radius:4px;display:inline-block}
+
+/* 6 e 7: decisões, antes e depois */
+.ba{display:grid;grid-template-columns:110px 1fr;gap:14px 18px;margin-top:24px;align-items:center}
+.ba__lab{font:700 14px/1.2 var(--text);letter-spacing:.13em;text-transform:uppercase}
+.ba__lab--b{color:var(--fail-ink)}
+.ba__lab--a{color:var(--ok-ink)}
+.chain{display:flex;align-items:stretch;gap:0}
+.chain__node{flex:1;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.chain__box{width:100%;padding:12px 8px;border-radius:12px;border:1px solid var(--idle-line);background:var(--card);font:600 16px/1.2 var(--mono)}
+.chain__mem{font:700 22px/1 var(--display);letter-spacing:-.01em}
+.chain__mem small{font:500 13px/1.3 var(--text);display:block;color:var(--muted);margin-top:3px;letter-spacing:0}
+.chain__link{flex:none;width:34px;display:grid;place-items:center;padding-bottom:36px;color:var(--idle-line)}
+.chain__link .icon{width:24px;height:24px}
+.chain--b .chain__box{background:var(--fail-soft);border-color:var(--fail-line)}
+.chain--b .chain__mem{color:var(--fail-ink)}
+.chain--a .chain__box{background:var(--ok-soft);border-color:var(--ok-line)}
+.chain--a .chain__mem{color:var(--ok-ink)}
+.chain__box.is-out{background:var(--idle-soft);border-color:var(--idle-line)}
+.dafacts{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:18px;margin-top:26px}
+.dafacts .card{padding:18px 20px}
+.dafacts .card p,.dafacts .card li{font-size:16.5px}
+.dafacts ul.bul{margin-top:8px;gap:6px}
+.state{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:24px}
+.state__panel{border-radius:20px;padding:20px 22px;border:1px solid var(--line);background:var(--card)}
+.state__panel--b{background:var(--fail-soft);border-color:var(--fail-line)}
+.state__panel--a{background:var(--ok-soft);border-color:var(--ok-line)}
+.state__panel h3{font-size:21px;font-weight:650;display:flex;align-items:center;gap:10px}
+.state__flow{display:flex;align-items:center;gap:8px;margin-top:14px;flex-wrap:wrap}
+.pill{padding:8px 12px;border-radius:10px;background:#fff;border:1px solid var(--line);font:600 14.5px/1.2 var(--mono);color:var(--ink)}
+.pill--new{border:2px solid var(--ok);color:var(--ok-ink)}
+.pill--bad{border:2px solid var(--fail);color:var(--fail-ink)}
+.state__flow .icon{width:18px;height:18px;color:var(--muted)}
+.state__panel ul.bul li{font-size:16.5px}
+
+/* resultados */
+.bars{display:flex;flex-direction:column;gap:14px;margin-top:12px}
+.bars__row{display:grid;grid-template-columns:140px 1fr;gap:16px;align-items:center}
+.bars__name{font:600 16px/1.2 var(--mono);color:var(--ink)}
+.bars__pair{display:flex;flex-direction:column;gap:5px}
+.bar{position:relative;height:22px;border-radius:6px;background:var(--line-2)}
+.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:6px}
+.bar--b i{background:#E0664F}
+.bar--a i{background:var(--ok)}
+.bar b{position:absolute;top:50%;transform:translateY(-50%);font:700 14.5px/1 var(--mono);white-space:nowrap}
+.bar--b b{color:#fff;right:10px}
+.bar--a b{left:calc(var(--w) + 10px);color:var(--ok-ink)}
+.bars__axis{display:flex;gap:22px;margin-top:6px;font-size:14.5px;color:var(--muted)}
+.bars__axis span{display:inline-flex;align-items:center;gap:8px}
+.bars__axis i{width:14px;height:14px;border-radius:4px;display:inline-block}
+.kpis{display:grid;gap:16px}
+.kpis--4{grid-template-columns:repeat(4,1fr)}
+.kpis--2{grid-template-columns:repeat(2,1fr)}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.kpi__lab{font:700 12.5px/1.25 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.kpi__ba{display:flex;align-items:baseline;gap:12px;margin-top:10px;flex-wrap:wrap}
+.kpi__from{font:600 20px/1.1 var(--display);color:var(--fail-ink);text-decoration:line-through;text-decoration-thickness:2px;text-decoration-color:rgba(180,38,29,.45)}
+.kpi__to{font:700 44px/1 var(--display);letter-spacing:-.02em;color:var(--ink)}
+.kpi__to small{font-size:20px;color:var(--muted);letter-spacing:0;margin-left:2px}
+.kpi__tgt{margin-top:10px;display:flex;align-items:center;gap:8px;font-size:15.5px;color:var(--ok-ink);font-weight:600}
+.kpi__tgt .icon{color:var(--ok)}
+.kpi__note{margin-top:6px;font-size:15px;line-height:1.4;color:var(--muted)}
+.kpi--dark{background:var(--ink);border-color:var(--ink)}
+.kpi--dark .kpi__lab{color:#9AA3B2}
+.kpi--dark .kpi__to{color:#fff}
+.kpi--dark .kpi__note{color:#AEB6C4}
+.verdict{display:flex;align-items:center;gap:14px;margin-top:20px;padding:14px 20px;border-radius:14px;background:var(--ok-soft);border:1px solid var(--ok-line);font-size:19px;line-height:1.4;color:#0D3F1F}
+.verdict .icon{width:28px;height:28px;color:var(--ok)}
+.verdict--warn{background:#FFF4E0;border-color:#F3CF8E;color:#5E3B05}
+.verdict--warn .icon{color:#C98A12}
+.aba-svg{display:block;width:100%;height:auto}
+table.res{width:100%;border-collapse:collapse;font-size:17px;line-height:1.35;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+table.res th{text-align:left;font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:11px 14px;background:var(--idle-soft)}
+table.res td{padding:9px 14px;border-top:1px solid var(--line-2);color:var(--ink-2);vertical-align:top}
+table.res td:first-child{font-weight:650;color:var(--ink)}
+table.res td.good{color:var(--ok-ink);font-weight:650}
+table.res td.bad{color:var(--fail-ink);font-weight:650}
+table.res td.warn{color:#8A5A07;font-weight:650}
+.suites{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:26px}
+.suite{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.suite h3{font-size:19px;font-weight:650;line-height:1.25}
+.suite p{margin:6px 0 0;font-size:15.5px;line-height:1.4;color:var(--muted)}
+.suite__n{display:flex;align-items:baseline;gap:10px;margin-top:12px}
+.suite__n b{font:700 40px/1 var(--display);letter-spacing:-.02em}
+.suite__n span{font-size:15px;color:var(--muted)}
+.suite__tag{margin-top:10px}
+.fp{display:grid;grid-template-columns:1.1fr 1fr;gap:24px;margin-top:24px}
+
+/* IA */
+.ai{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:26px}
+.ai__step{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
+.ai__step .label{color:var(--accent-ink)}
+.ai__step h3{font-size:20px;font-weight:650;margin-top:8px;line-height:1.25}
+.ai__step p{margin:6px 0 0;font-size:16.5px;line-height:1.42;color:var(--ink-2)}
+.caught{margin-top:22px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.caught__row{display:grid;grid-template-columns:1.15fr 1fr;gap:0;border-top:1px solid var(--line-2)}
+.caught__row:first-child{border-top:0}
+.caught__row > div{padding:11px 18px;font-size:16.5px;line-height:1.4;color:var(--ink-2)}
+.caught__row > div:first-child{border-right:1px solid var(--line-2)}
+.caught__head > div{font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);background:var(--idle-soft)}
+
+/* ajustes */
+.s-cover h1{font-size:64px;line-height:1.02;max-width:700px}
+.s-cover__kicker{margin-top:48px}
+.s-cover__sub{font-size:23px;margin-top:22px}
+.s-cover__team{margin-top:26px}
+.node{min-width:0;padding:10px 10px;font-size:15px}
+.node small{font-size:12px}
+.flow__row{gap:8px}
+.arr{min-width:14px}
+.foot__track{max-width:1000px}
+.foot__seg span{font-size:12px}
+
+/* ---------- os dois RNF ---------- */
+.rnf{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:28px}
+.rnf .card{display:flex;flex-direction:column;gap:14px;padding:24px 26px}
+.rnf .card__top{margin-bottom:0}
+.rnf h3{font-size:27px}
+.rnf__base{padding:14px 16px;border-radius:14px;background:var(--fail-soft);border:1px solid var(--fail-line)}
+.rnf__base .label{color:var(--fail-ink);display:flex;gap:10px;align-items:center}
+.rnf__base .label .id{letter-spacing:0;font-size:13px}
+.rnf .rnf__base p{margin:6px 0 0;font-size:18px;line-height:1.42;color:#5A1712}
+.rnf__qs{display:grid;grid-template-columns:1fr 26px 1fr;gap:10px;align-items:stretch}
+.rnf__qs > div{padding:12px 14px;border-radius:12px;background:#F6F5F1;font-size:17px;line-height:1.4;color:var(--ink-2)}
+.rnf__qs > div .label{margin-bottom:5px}
+.rnf__qs > .icon{align-self:center;width:24px;height:24px;color:var(--muted)}
+.rnf__foot{display:flex;align-items:center;gap:10px;margin:22px 0 0;font-size:17px;color:var(--muted)}
+.rnf__foot .icon{color:var(--sys);width:22px;height:22px}
+.rnf__foot b{color:var(--ink-2)}
+
+/* ---------- medições face ao alvo ---------- */
+.score-wrap{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;margin-top:26px;align-items:start}
+table.score{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;font-size:17px;line-height:1.3}
+table.score th{text-align:left;font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:10px 12px;background:var(--idle-soft)}
+table.score td{padding:8px 12px;border-top:1px solid var(--line-2);color:var(--ink-2);vertical-align:middle}
+table.score td:first-child{font-size:16px}
+table.score td:first-child b{font-family:var(--mono);color:var(--ink);margin-right:8px}
+table.score td.base{color:var(--fail-ink);font-weight:600;white-space:nowrap}
+table.score td.base small{display:block;font-size:12.5px;font-weight:500;color:var(--muted)}
+table.score td.tgt{color:var(--ok-ink);font-weight:650;white-space:nowrap}
+table.score td.min{white-space:nowrap;color:var(--muted)}
+table.score td.now{font:700 24px/1.1 var(--display);letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
+table.score td.now small{font-size:14px;color:var(--muted);margin-left:2px;letter-spacing:0}
+table.score tr.grp td{background:#F6F5F1;font-weight:650;color:var(--ink);font-size:15.5px;padding:7px 12px}
+table.score tr.grp td .id{margin-right:8px}
+table.score tr.grp--a .id{color:var(--accent-ink)}
+table.score tr.grp--b .id{color:var(--sys-ink)}
+.ok-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;background:var(--ok-soft);color:var(--ok-ink);font:700 13.5px/1.3 var(--text);white-space:nowrap}
+.ok-chip .icon{color:var(--ok)}
+.score-side{display:flex;flex-direction:column;gap:14px}
+.score-side .bars__row{grid-template-columns:118px 1fr}
+.score-warn{margin-top:0;font-size:15.5px;line-height:1.42;align-items:flex-start;padding:12px 16px}
+.score-warn .icon{width:24px;height:24px;margin-top:1px}
+.ctlstrip{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:18px}
+.ctlstrip > div{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;border-radius:14px;background:var(--ok-soft);border:1px solid var(--ok-line);font-size:15.5px;line-height:1.38;color:#0D3F1F}
+.ctlstrip .icon{width:22px;height:22px;color:var(--ok);margin-top:1px}
+
+/* ---------- 8: demonstração ---------- */
+.demo{display:grid;grid-template-columns:780px 1fr;gap:36px;margin-top:22px}
+.script{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.script li{display:grid;grid-template-columns:68px 1fr;gap:16px;padding:9px 0;border-top:1px solid var(--line-2);font-size:18.5px;line-height:1.38}
+.script li:first-child{border-top:0;padding-top:0}
+.script time{font:700 16px/1.5 var(--mono);color:var(--accent-ink);padding-top:1px}
+.script b{font-weight:650}
+.script .ref{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:6px;vertical-align:1px}
+.script .ref span{font:600 12.5px/1.6 var(--mono);color:var(--sys-ink);background:var(--sys-soft);padding:0 7px;border-radius:6px}
+.script li.opt{color:var(--muted)}
+.script li.opt time{color:var(--muted)}
+.shot{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--line);box-shadow:0 16px 36px -22px rgba(0,0,0,.45);background:#fff}
+.shot img{display:block;width:100%;height:auto}
+.callout{position:absolute;border:3px solid var(--accent);border-radius:10px;box-shadow:0 0 0 5px rgba(61,79,196,.22)}
+.callout b{position:absolute;top:-15px;left:-15px;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 15px/1 var(--display)}
+.prep{margin-top:16px;padding:16px 20px;border-radius:16px;background:var(--card);border:1px solid var(--line)}
+.prep ul{margin:8px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:6px 18px}
+.prep li{display:grid;grid-template-columns:24px 1fr;gap:6px;font-size:16px;line-height:1.38;color:var(--ink-2)}
+.prep li .icon{width:18px;height:18px;color:var(--ok);margin-top:2px}
+.caption{margin-top:10px;font-size:15.5px;color:var(--muted);line-height:1.4}
+
+
+.s-appx table.trace-table td:last-child{white-space:normal}
+.s-appx table.trace-table td{font-size:16px}
+
+/* ---------- 9: fecho ---------- */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:40px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:30px 28px 28px}
+.stat strong{display:block;font:700 76px/1 var(--display);letter-spacing:-.03em;color:var(--ink)}
+.stat strong small{font-size:30px;color:var(--muted);letter-spacing:-.01em}
+.stat span{display:block;margin-top:12px;font-size:18px;line-height:1.4;color:var(--ink-2)}
+.stat--accent{background:var(--ink);border-color:var(--ink)}
+.stat--accent strong{color:#fff}
+.stat--accent strong small{color:#9AA3B2}
+.stat--accent span{color:#C9D0DC}
+.next{display:grid;grid-template-columns:240px repeat(3,1fr);gap:18px;margin-top:40px;align-items:stretch}
+.next__title{display:flex;flex-direction:column;justify-content:center}
+.next__title h3{font-size:26px;font-weight:650}
+.next__title p{margin:6px 0 0;font-size:16.5px;color:var(--muted);line-height:1.4}
+.next__item{border-left:4px solid var(--accent-line);padding:4px 0 4px 18px}
+.next__item b{display:block;font-size:19px}
+.next__item span{display:block;margin-top:4px;font-size:16.5px;line-height:1.4;color:var(--ink-2)}
+.s-end.is-active,.s-end{display:flex;flex-direction:column}
+.thanks{display:flex;align-items:flex-end;justify-content:space-between;margin-top:auto;padding-top:26px;border-top:1px solid var(--line)}
+.thanks h3{font-size:60px;font-weight:700;letter-spacing:-.03em;line-height:1}
+.thanks h3 span{color:var(--accent)}
+.thanks p{margin:0;font-size:18px;color:var(--muted);text-align:right;line-height:1.5}
+
+/* ---------- apêndice ---------- */
+.s-appx{background:#F6F5F1}
+.s-appx .title{font-size:42px}
+.appx-shot{display:grid;grid-template-columns:888px 1fr;gap:40px;margin-top:22px;align-items:start}
+.appx-shot .shot img{max-height:626px;object-fit:contain}
+.appx-side h3{font-size:28px;font-weight:650;line-height:1.2}
+.appx-side p{font-size:19px;line-height:1.5;color:var(--ink-2);margin:12px 0 0}
+.appx-side ol{margin:16px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px;counter-reset:c}
+.appx-side li{position:relative;padding-left:44px;font-size:18px;line-height:1.42;color:var(--ink-2);counter-increment:c}
+.appx-side li::before{content:counter(c);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 15px/1 var(--display)}
+.appx-side p.small{font-size:16px;color:var(--muted)}
+.appx-side .reqs{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px}
+table.trace-table{width:100%;border-collapse:collapse;margin-top:22px;font-size:16.5px;line-height:1.38;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+table.trace-table th{text-align:left;font:700 12.5px/1.2 var(--text);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:12px 16px;background:var(--idle-soft)}
+table.trace-table td{padding:9px 16px;border-top:1px solid var(--line-2);vertical-align:top;color:var(--ink-2)}
+table.trace-table td:first-child{font-weight:650;color:var(--ink);white-space:nowrap}
+table.trace-table td .id{font-size:14.5px}
+table.trace-table td:last-child{white-space:nowrap}
+table.trace-table .sep{color:var(--muted);margin:0 2px 0 5px}
+.appx-note{margin-top:14px;font-size:16px;color:var(--muted);display:flex;align-items:center;gap:10px}
+.appx-note .icon{color:var(--ok)}
+.arch-svg{display:block;width:100%;height:auto;margin-top:26px;overflow:visible}
+.arch-legend{list-style:none;margin:22px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px 28px;counter-reset:a}
+.arch-legend li{position:relative;padding-left:38px;font-size:16.5px;line-height:1.4;color:var(--ink-2);counter-increment:a}
+.arch-legend li::before{content:counter(a);position:absolute;left:0;top:0;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font:700 13.5px/1 var(--display)}
+.arch-legend li.is-end::before{background:var(--ok)}
+.arch-legend b{color:var(--ink);margin-right:4px}
+.arch-legend .id{font-size:.9em}
+
+/* ---------- interface (fora do diapositivo) ---------- */
+.hud{position:fixed;right:18px;bottom:16px;display:flex;align-items:center;gap:4px;padding:6px;border-radius:14px;background:rgba(20,22,28,.86);color:#E7EAF0;font-size:13px;backdrop-filter:blur(8px);box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;transform:translateY(8px);transition:opacity .25s,transform .25s;z-index:20}
+.hud.is-visible{opacity:1;transform:none}
+.hud button{border:0;background:transparent;border-radius:9px;padding:7px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:inherit}
+.hud button:hover,.hud button:focus-visible{background:rgba(255,255,255,.12);outline:none}
+.hud__count{font-family:var(--mono);padding:0 8px;color:#AEB6C4;min-width:62px;text-align:center}
+.hud__timer{font-family:var(--mono);padding:0 10px;border-left:1px solid rgba(255,255,255,.14);margin-left:4px}
+.hud__timer.is-warn{color:#FFC36B}.hud__timer.is-over{color:#FF8A80}
+.hud kbd{font-family:var(--mono);font-size:11px;color:#8D96A6}
+.overlay{position:fixed;inset:0;z-index:30;background:rgba(10,11,14,.92);color:#E7EAF0;overflow:auto}
+.overview{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:22px;padding:34px}
+.ov-item{cursor:pointer;border:0;background:none;padding:0;text-align:left;color:inherit}
+.ov-thumb{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;outline:2px solid transparent;outline-offset:3px;background:var(--paper)}
+.ov-item:hover .ov-thumb,.ov-item:focus-visible .ov-thumb,.ov-item.is-current .ov-thumb{outline-color:var(--accent)}
+.ov-thumb .slide,.pv__next .slide{inset:auto;left:0;top:0;width:1600px;height:900px;transform-origin:0 0;opacity:1;visibility:visible;transition:none}
+.ov-cap{display:flex;gap:10px;margin-top:9px;font-size:14px;color:#AEB6C4}
+.ov-cap b{font-family:var(--mono);color:#fff}
+.help{max-width:640px;margin:10vh auto;padding:30px 34px;background:#1A1D24;border-radius:18px;font-size:16px;line-height:1.5}
+.help h2{color:#fff;font-size:24px;margin-bottom:14px}
+.help dl{display:grid;grid-template-columns:150px 1fr;gap:9px 18px;margin:0}
+.help dt{font-family:var(--mono);color:#A9B4FF}
+.help dd{margin:0;color:#C9D0DC}
+.notes-panel{position:fixed;left:0;right:0;bottom:0;z-index:25;max-height:34vh;overflow:auto;background:#1A1D24;color:#E7EAF0;padding:18px 26px;font-size:18px;line-height:1.55;border-top:3px solid var(--accent)}
+.notes-panel h4{margin:0 0 6px;font:700 13px/1 var(--text);letter-spacing:.12em;text-transform:uppercase;color:#A9B4FF}
+.blackout{position:fixed;inset:0;background:#000;z-index:40}
+
+/* ---------- vista do apresentador ---------- */
+body.is-presenter{background:#0E1014;color:#E7EAF0}
+.pv{position:fixed;inset:0;display:grid;grid-template-columns:1fr 470px;gap:18px;padding:18px}
+.pv__main{position:relative;border-radius:12px;overflow:hidden;background:#000}
+.pv__main .stage{position:absolute}
+.pv__side{display:flex;flex-direction:column;gap:14px;min-height:0}
+.pv__box{background:#181B22;border-radius:12px;padding:14px 16px}
+.pv__label{font:700 12px/1 var(--text);letter-spacing:.12em;text-transform:uppercase;color:#8D96A6;margin-bottom:8px}
+.pv__clock{font:700 56px/1 var(--mono);letter-spacing:-.02em}
+.pv__clock.is-warn{color:#FFC36B}.pv__clock.is-over{color:#FF8A80}
+.pv__target{margin-top:6px;color:#AEB6C4;font-size:15px}
+.pv__row{display:flex;gap:8px;margin-top:10px}
+.pv button{border:1px solid #2E333D;background:#20242C;border-radius:9px;padding:8px 14px;cursor:pointer;color:#E7EAF0;font-size:14px}
+.pv button:hover{background:#2A2F39}
+.pv__next{position:relative;aspect-ratio:16/9;border-radius:8px;overflow:hidden;background:var(--paper)}
+.pv__nexttitle{margin-top:8px;font-size:14px;color:#AEB6C4}
+.pv__notes{flex:1;min-height:0;overflow:auto;font-size:19px;line-height:1.55;color:#E7EAF0}
+.pv__notes p{margin:0 0 10px}
+.pv__notes p.who,.notes-panel p.who{color:#A9B4FF;font-size:15px;letter-spacing:.04em;text-transform:uppercase}
+.pv__count{font-family:var(--mono);color:#AEB6C4;align-self:center;margin:0 auto}
+
+/* ---------- impressão: um diapositivo por página ---------- */
+@page{size:1600px 900px;margin:0}
+@media print{
+  html,body{height:auto;overflow:visible;background:#fff}
+  .viewport{position:static}
+  .stage{position:static;transform:none;width:1600px;height:auto}
+  .slide{position:relative;width:1600px;height:900px;opacity:1!important;visibility:visible!important;transform:none!important;transition:none;break-after:page;page-break-after:always}
+  .hud,.overlay,.notes-panel,.blackout,.pv__side{display:none!important}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+
+/* =============================================================================
+   Componentes da apresentação do SDVM
+============================================================================= */
+.s-cover__inner{grid-template-columns:760px 1fr}
+.s-cover h1{font-size:64px;line-height:1.03;max-width:760px}
+.s-cover__team{grid-template-columns:repeat(3,max-content);gap:10px 34px}
+.motif{width:560px}
+.motif__rows{grid-template-columns:118px 1fr 70px}
+.kicker__who{margin-left:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);letter-spacing:.02em;text-transform:none;font-weight:700;font-size:15px}
+.kicker__who + .kicker__time{margin-left:0}
+.node--acc{background:var(--accent-soft);border:2px solid var(--accent);color:var(--accent-ink)}
+.node--acc small{color:var(--accent-ink)}
+.node--ok{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok-ink)}
+.node--ok small{color:var(--ok-ink)}
+.flow__row .node{flex:1}
+.flow__row--par{gap:16px}
+.kpis--3{grid-template-columns:repeat(3,1fr)}
+.kpis--1{grid-template-columns:1fr}
+.kpi__to{font-size:40px}
+
+/* código */
+.code{margin:0;border-radius:16px;background:#171A21;color:#D5DBE5;padding:16px 22px 18px;font:500 14.5px/1.5 var(--mono);white-space:pre;overflow:hidden;tab-size:4;box-shadow:0 22px 44px -28px rgba(24,20,10,.45)}
+.code__head{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:10px;font:600 13px/1 var(--mono);color:#8D96A6;white-space:normal}
+.code__head b{color:#fff;font-family:var(--text);font-size:14px;letter-spacing:.02em}
+.code .k{color:#9DB3FF}
+.code .c{color:#7E8796}
+.code .n{color:#F2C27B}
+.code .s{color:#9FD8A8}
+.code .bad{background:rgba(224,102,79,.26);border-radius:4px;box-shadow:0 0 0 2px rgba(224,102,79,.26)}
+.code .good{background:rgba(61,190,116,.24);border-radius:4px;box-shadow:0 0 0 2px rgba(61,190,116,.24)}
+.code .sm{color:#FF9B85;font-weight:700}
+.code .ok{color:#7FDCA4;font-weight:700}
+.code--sm{font-size:13.5px;padding:13px 18px}
+.formula{margin:16px 0 0;padding:14px 18px;border-radius:14px;background:var(--accent-soft);border:1px solid var(--accent-line);font:600 15px/1.65 var(--mono);color:#1F2766;white-space:pre}
+
+/* tabelas */
+table.res.compact{font-size:15px;line-height:1.3}
+table.res.compact th{padding:8px 12px}
+table.res.compact td{padding:5px 12px}
+table.res td.num,table.res th.num{text-align:right;white-space:nowrap}
+table.res td .id{font-size:.94em}
+.chk{display:inline-flex;align-items:center;gap:6px;color:var(--ok-ink);font-weight:650;white-space:nowrap}
+.chk .icon{color:var(--ok)}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+
+/* barras */
+.mbars{display:flex;flex-direction:column;gap:12px}
+.mbar{display:grid;grid-template-columns:76px 1fr 196px;gap:14px;align-items:center}
+.mbar__name{text-align:right;white-space:nowrap;font:600 16px/1 var(--mono);color:var(--ink-2)}
+.mbar__track{position:relative;height:24px;border-radius:6px;background:var(--line-2)}
+.mbar__track i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--accent)}
+.mbar__val{font:700 16px/1 var(--mono);color:var(--ink);white-space:nowrap}
+.mbar__val small{font-weight:500;color:var(--muted);font-size:14px}
+
+/* antes e depois em código */
+.ba-code{display:grid;grid-template-columns:1fr 30px 1fr;gap:8px;align-items:center;margin-top:14px}
+.ba-code > .icon{width:24px;height:24px;color:var(--muted);justify-self:center}
+
+/* cadeia do custo de uma hora */
+.chain__box{font-size:14px;line-height:1.3}
+.chain__mem{font-size:30px}
+.chain__mem small{font-size:13.5px}
+/* afinações herdadas do template */
+.kpi__note{font-size:15.5px}
+.prio__item p{font-size:16px}
+.s-end .stat strong{font-size:68px}
+
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7.8 12.4l2.8 2.8 5.6-5.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.6c0 4.6-3.1 8.3-7.5 9.6-4.4-1.3-7.5-5-7.5-9.6V6L12 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12.2l2.2 2.2 4-4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6.5" cy="6.5" r="2.8"/><circle cx="6.5" cy="17.5" r="2.8"/><path d="M8.6 8.4L20 17.5M8.6 15.6L20 6.5"/></g></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4"/></g></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></g></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></g></symbol>
+  <symbol id="i-coin" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 9.8c0-1.2 1.1-1.8 2.5-1.8s2.5.6 2.5 1.8c0 2.6-5 1.4-5 4.2 0 1.2 1.1 1.9 2.5 1.9s2.5-.7 2.5-1.9"/></g></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="4.5" rx="1.5"/><rect x="3.5" y="14.5" width="17" height="4.5" rx="1.5"/><path d="M7 7.25h.01M7 16.75h.01"/></g></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></g></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8h.01"/></g></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9 16H3l9-16z"/><path d="M12 10v4.5M12 17.3h.01"/></g></symbol>
+</svg>
+
+<div class="viewport" id="viewport">
+<div class="stage" id="stage" aria-live="polite">
+
+<!-- ======================================================= CAPA -->
+<section class="slide s-cover" data-part="capa" data-title="Capa">
+  <div class="s-cover__band"></div>
+  <div class="s-cover__inner">
+    <div>
+      <div class="s-cover__uni"><b>Manutenção e Evolução de Software</b> · 2026/2027<br>Mestrado em Engenharia Informática · Universidade do Minho</div>
+      <div class="kicker s-cover__kicker">Trabalho prático · apresentação final</div>
+      <h1>Smells, refactoring e <em>Technical Debt</em> na linguagem SDVM</h1>
+      <p class="s-cover__sub">Parser · 17 smells · injeção com <span class="id">once_randomTP</span> · métricas · TD em minutos e em euros · SonarQube</p>
+      <div class="s-cover__group"><span class="tag tag--accent">Grupo 4</span><span class="tag tag--line">SDVM-parserG4</span></div>
+      <div class="s-cover__team">
+        <span>Francisco Maia</span>
+        <span>David Serreira</span>
+        <span>Alexandre Correia</span>
+      </div>
+    </div>
+    <div class="motif" aria-hidden="true">
+      <div class="motif__card">
+        <div class="motif__head"><b>statistics.sdvm · Technical Debt</b><span>rating B → A</span></div>
+        <div class="motif__rows">
+          <span>original</span><div class="motif__bar"><i class="b" style="width:100%"></i></div><span class="motif__val">78 min</span>
+          <span>refatorado</span><div class="motif__bar"><i class="a" style="width:19.2%"></i></div><span class="motif__val">15 min</span>
+          <span>+ legibilid.</span><div class="motif__bar"><i class="a" style="width:0%"></i></div><span class="motif__val">0 min</span>
+        </div>
+        <div class="motif__note">31,67 € → 0 € de dívida, a 24,36 €/h · o programa imprime o mesmo</div>
+      </div>
+      <div class="motif__card">
+        <div class="motif__head"><b>refactor(inject(p)) == p</b><span>15 programas × 10 seeds × 6 N</span></div>
+        <div class="motif__run"><span class="pct">100%</span><div class="motif__prog"><i style="width:100%;background:linear-gradient(90deg,#2FA463,#5FD38F)"></i></div><span class="motif__btn">900 / 900</span></div>
+        <div class="motif__note">e o mesmo output no original, no injetado e no refatorado</div>
+      </div>
+    </div>
+    <div class="agenda">
+      <div class="agenda__item" style="flex:3"><b>01</b><span>Linguagem e estratégias <i>· 5′</i></span><em class="agenda__who">Francisco Maia</em></div>
+      <div class="agenda__item" style="flex:3"><b>02</b><span>Smells e Technical Debt <i>· 5′</i></span><em class="agenda__who">David Serreira</em></div>
+      <div class="agenda__item" style="flex:3"><b>03</b><span>Validação e resultados <i>· 5′</i></span><em class="agenda__who">Alexandre Correia</em></div>
+      <div class="agenda__item" style="flex:2"><b>04</b><span>Perguntas</span><em class="agenda__who">Todos</em></div>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Francisco</b></p>
+    <p><b>~15 s.</b> Boa tarde, somos o grupo 4. Construímos uma ferramenta de manutenção para a linguagem SDVM: deteta smells, elimina-os, injeta-os ao acaso e calcula o Technical Debt em minutos e em euros. Eu começo pela linguagem e pelas estratégias, o David apresenta os smells e o TD, e o Alexandre mostra como validámos tudo.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 01 · ENUNCIADO -->
+<section class="slide" data-part="f" data-title="O enunciado e o que entregamos">
+  <div class="kicker"><span class="kicker__num">01</span>O enunciado<span class="kicker__who">Francisco Maia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min</span></div>
+  <h2 class="title">Todas as tarefas do enunciado estão feitas,<br>e juntámos duas para provar que funcionam.</h2>
+  <table class="trace-table" style="margin-top:26px">
+    <thead><tr><th>Tarefa</th><th>Onde (<span class="id">src/</span>)</th><th>Resultado</th></tr></thead>
+    <tbody>
+      <tr><td>Parser + AST</td><td><span class="id">parser_sdvm.py</span>, <span class="id">ast_sdvm.py</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>15/15 exemplos da spec</span></td></tr>
+      <tr><td>Catálogo de smells e refactorings</td><td><span class="id">smells.py</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>17 smells</span></td></tr>
+      <tr><td>Refactoring / eliminação</td><td><span class="id">smells.refactor</span> (<span class="id">innermost</span>)</td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>8 automáticos + 2 de legibilidade</span></td></tr>
+      <tr><td>Injeção aleatória (<span class="id">once_randomTP</span>)</td><td><span class="id">strategies_ext.py</span>, <span class="id">smells.inject</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>7 injetáveis, reprodutível</span></td></tr>
+      <tr><td>Cálculo do Technical Debt</td><td><span class="id">metrics.technical_debt</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>tempos do SonarQube, em min e €</span></td></tr>
+      <tr><td>Métricas: LOC, ifs, CC, nº de smells, TD</td><td><span class="id">metrics.py</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>+ aninhamento e Halstead</span></td></tr>
+      <tr><td>SonarQube no código do projeto</td><td><span class="id">sonar-project.properties</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>quality gate OK, 0 issues</span></td></tr>
+      <tr><td><i>Nosso:</i> mini-interpretador</td><td><span class="id">interpreter.py</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>o output nunca muda</span></td></tr>
+      <tr><td><i>Nosso:</i> experiências reprodutíveis</td><td><span class="id">experiments.py</span></td><td><span class="chk"><svg class="icon"><use href="#i-check"/></svg>900 + 760 casos</span></td></tr>
+    </tbody>
+  </table>
+  <div class="verdict"><svg class="icon"><use href="#i-shield"/></svg><span><b>Princípio:</b> um refactoring nunca muda o comportamento (ProgramRefactoring, slide 5). Com a semântica de C, na dúvida <b>não se aplica</b>.</span></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Francisco</b></p>
+    <p><b>~60 s.</b> O enunciado pedia parser e AST, um catálogo de smells com os refactorings, a eliminação, a injeção aleatória com o once_randomTP, o cálculo do TD, as métricas e o SonarQube no nosso código. Está tudo feito.</p>
+    <p>Juntámos duas coisas nossas: um mini-interpretador e experiências reprodutíveis. Sem elas não conseguíamos provar o princípio que guia o trabalho todo: um refactoring não pode mudar o que o programa faz. Como a spec manda seguir a semântica de C, quando não temos a certeza de que uma transformação é segura, não a aplicamos.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 02 · PARSER E AST -->
+<section class="slide" data-part="f" data-title="Linguagem, parser e AST">
+  <div class="kicker"><span class="kicker__num">02</span>Linguagem, parser e AST<span class="kicker__who">Francisco Maia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 30</span></div>
+  <h2 class="title">Uma linguagem do tipo C, um parser de combinadores<br>e uma AST que se compara com <span class="id">==</span>.</h2>
+  <div class="cols" style="grid-template-columns:600px 1fr;margin-top:28px">
+    <div>
+<pre class="code"><div class="code__head"><b>spec/examples/factorial</b><span>exemplo da turma</span></div><span class="c">// Recursive function calls and a while loop.</span>
+
+<span class="k">int</span> factorial(<span class="k">int</span> n) {
+    <span class="k">if</span> (n &lt;= <span class="n">1</span>) {
+        <span class="k">return</span> <span class="n">1</span>;
+    }
+    <span class="k">return</span> n * factorial(n - <span class="n">1</span>);
+}
+
+<span class="k">int</span> main() {
+    <span class="k">int</span> value;
+    read(value);
+    print(factorial(value));
+    <span class="k">return</span> <span class="n">0</span>;
+}</pre>
+      <div class="tags"><span class="tag tag--ok">tem: int · double · char · bool · arrays · funções</span><span class="tag">não tem: string · const · switch · struct</span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px">
+      <div class="card"><div class="card__top"><span class="id">parser_sdvm.py</span><span class="tag">parsy</span></div><p>Combinadores: uma definição por produção da BNF, com a precedência em camadas, como em C. Reconhece os <b>15/15 exemplos</b> da spec da turma.</p></div>
+      <div class="card"><div class="card__top"><span class="id">ast_sdvm.py</span><span class="tag">42 dataclasses</span></div><p>Literais, expressões, 14 instruções, funções. Com dataclasses a igualdade é <b>estrutural</b>: é assim que testamos <span class="id">refactor(inject(p)) == p</span>.</p></div>
+      <div class="card"><div class="card__top"><span class="id">pretty_printer.py</span><span class="tag">AST → código</span></div><p>Só os parênteses necessários e chavetas contra o <i>dangling else</i>. Garante <span class="id">parse(pretty(p)) == p</span> e dá o <i>common layout</i> para medir NCLOC.</p></div>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Francisco</b></p>
+    <p><b>~90 s.</b> O SDVM é uma linguagem do tipo C, definida pela turma: int, double, char e bool, arrays, funções, if, while, for, print e read. Não tem string, const, switch nem structs, e isso vai explicar algumas escolhas no catálogo.</p>
+    <p>O parser usa combinadores do parsy, uma definição por produção da gramática, com a precedência em camadas, e reconhece os 15 exemplos da spec. A AST são 42 dataclasses. A vantagem é que a igualdade é estrutural: comparar dois programas é só usar ==, e é assim que testamos que o refactoring desfaz a injeção.</p>
+    <p>O pretty-printer faz o caminho inverso, com os parênteses mínimos e chavetas contra o dangling else. Testamos que parse de pretty de p dá p. E serve de layout comum para medir linhas de código, para que antes e depois sejam comparáveis.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 03 · ARQUITETURA -->
+<section class="slide" data-part="f" data-title="Arquitetura">
+  <div class="kicker"><span class="kicker__num">03</span>Arquitetura<span class="kicker__who">Francisco Maia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>45 s</span></div>
+  <h2 class="title">Tudo gira à volta da AST: as estratégias transformam-na,<br>as métricas medem-na e o interpretador executa-a.</h2>
+  <div class="flow" style="margin-top:30px">
+    <div class="flow__lab">1 · Ler</div>
+    <div class="flow__row">
+      <div class="node">ficheiro .sdvm<small>texto</small></div><div class="arr"></div>
+      <div class="node">parser_sdvm<small>parsy</small></div><div class="arr"></div>
+      <div class="node node--acc">AST<small>42 dataclasses</small></div><div class="arr"></div>
+      <div class="node">analysis<small>tipos · pureza · nomes novos</small></div>
+    </div>
+    <div class="flow__lab" style="margin-top:24px">2 · Transformar e analisar · pyztrategic</div>
+    <div class="flow__row flow__row--par">
+      <div class="node node--acc">smells.detect<small>full_tdTU · recolher findings</small></div>
+      <div class="node node--acc">smells.refactor<small>innermost até ao ponto fixo</small></div>
+      <div class="node node--acc">smells.inject<small>once_randomTP com seed</small></div>
+    </div>
+    <div class="flow__lab" style="margin-top:24px">3 · Saídas</div>
+    <div class="flow__row flow__row--par">
+      <div class="node">metrics<small>LOC · CC · Halstead · TD</small></div>
+      <div class="node">pretty_printer<small>AST → código SDVM</small></div>
+      <div class="node">interpreter<small>output com a semântica de C</small></div>
+      <div class="node node--ok">experiments<small>tabelas do relatório</small></div>
+    </div>
+  </div>
+  <div class="patterns"><span class="tag tag--sys">main.py</span><span class="tag tag--line">--analyze</span><span class="tag tag--line">--refactor [--readability]</span><span class="tag tag--line">--inject N --seed S</span><span class="tag tag--line">--compare</span><span class="tag tag--line">--run</span><span class="tag tag--line">--verify</span><span class="tag tag--line">--salary</span></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Francisco</b></p>
+    <p><b>~45 s.</b> A arquitetura é simples: tudo passa pela AST. O parser lê o ficheiro, a análise calcula os tipos das expressões e se têm chamadas, e depois há três operações com estratégias: detetar, eliminar e injetar. As saídas são as métricas e o TD, o código de volta, a execução no interpretador e as tabelas das experiências. Tudo isto está acessível pela linha de comandos.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 04 · ESTRATÉGIAS -->
+<section class="slide" data-part="f" data-title="Programação estratégica">
+  <div class="kicker"><span class="kicker__num">04</span>Programação estratégica<span class="kicker__who">Francisco Maia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 30</span></div>
+  <h2 class="title">A pyztrategic tinha armadilhas com a nossa AST<br>e não tinha o <span class="id">once_randomTP</span> do Ztrategic.</h2>
+  <div class="cols cols--2" style="margin-top:26px">
+    <div>
+      <div class="issue"><span class="issue__n">1</span><div><h3><span class="id">once_tdTP</span> e <span class="id">once_buTP</span> falham sempre</h3><p>Nas folhas <span class="id">str</span>, <span class="id">down()</span> devolve <span class="id">None</span> e o erro escapa. Usamos <span class="id">innermost</span> e <span class="id">once_randomTP</span>.</p></div></div>
+      <div class="issue"><span class="issue__n">2</span><div><h3><span class="id">adhocTP</span> engole os bugs do worker</h3><p><span class="id">AttributeError</span>, <span class="id">TypeError</span>… pareciam "não se aplica". Os wrappers <span class="id">tp</span>/<span class="id">tu</span> lançam <span class="id">WorkerError</span>.</p></div></div>
+      <div class="issue"><span class="issue__n">3</span><div><h3>Um worker que devolve <span class="id">None</span> apaga o programa</h3><p>Um <span class="id">match</span> sem <span class="id">case _</span> bastava. Agora também é <span class="id">WorkerError</span>.</p></div></div>
+      <div class="issue"><span class="issue__n">4</span><div><h3><span class="id">innermost</span> com um worker que nunca falha não termina</h3><p>Os nossos workers acabam sempre em <span class="id">case _: fail()</span>.</p></div></div>
+    </div>
+    <div>
+<pre class="code"><div class="code__head"><b>strategies_ext.once_randomTP</b><span>mutation testing</span></div><span class="k">def</span> once_randomTP(f, z, rng):
+    cs = candidates(f, z)   <span class="c"># posições onde f se aplica</span>
+    <span class="k">if not</span> cs:
+        <span class="k">raise</span> StrategicError
+    <span class="k">return</span> f(goto(z, rng.choice(cs))).top()</pre>
+      <table class="res compact" style="margin-top:18px">
+        <thead><tr><th>Tarefa</th><th>Estratégia</th><th>Porquê</th></tr></thead>
+        <tbody>
+          <tr><td>Deteção e métricas</td><td><span class="id">full_tdTU</span></td><td>recolher e contar</td></tr>
+          <tr><td>Eliminação</td><td><span class="id">innermost</span></td><td>os refactorings ativam-se uns aos outros</td></tr>
+          <tr><td>Injeção</td><td><span class="id">once_randomTP</span></td><td>uma posição ao acaso, com seed</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Francisco</b></p>
+    <p><b>~90 s.</b> Usámos a pyztrategic da ficha TP7 sem a alterar, mas ao testá-la com a nossa AST encontrámos armadilhas. As piores: o once_tdTP e o once_buTP falham sempre; e o adhocTP apanha AttributeError e TypeError, por isso um bug no nosso worker parecia apenas "não se aplica". Todas as correções estão num módulo nosso, o strategies_ext.</p>
+    <p>A biblioteca também não tinha o once_randomTP, que no Ztrategic em Haskell serve para mutation testing. A nossa versão recolhe todas as posições onde a transformação se aplica e escolhe uma ao acaso, com uma seed: a mesma seed dá sempre a mesma injeção.</p>
+    <p>Resumindo as escolhas: deteção com full_tdTU, eliminação com innermost e injeção com o once_randomTP. Passo ao David, que vai mostrar o catálogo.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 05 · CATÁLOGO -->
+<section class="slide" data-part="d" data-title="Catálogo de smells">
+  <div class="kicker"><span class="kicker__num">05</span>Catálogo de smells<span class="kicker__who">David Serreira</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 15</span></div>
+  <h2 class="title">17 smells em três grupos. Um refactoring só se aplica<br>quando é seguro com a semântica de C.</h2>
+  <div class="cols cols--3" style="margin-top:26px">
+    <div class="card card--accent"><div class="label">8 automáticos</div><h3 style="margin-top:6px">Deteção = onde o refactoring se aplica</h3>
+      <div class="tags"><span class="tag tag--accent">RB</span><span class="tag tag--accent">CI</span><span class="tag tag--accent">DC</span><span class="tag tag--accent">IB</span><span class="tag tag--accent">NB</span><span class="tag tag--accent">RA</span><span class="tag tag--accent">SA</span><span class="tag tag--accent">UV</span></div>
+      <p>7 são injetáveis: cada injeção é a inversa do refactoring.</p></div>
+    <div class="card"><div class="label">9 estruturais</div><h3 style="margin-top:6px">Diagnóstico e Technical Debt</h3>
+      <div class="tags"><span class="tag">LF</span><span class="tag">LP</span><span class="tag">DN</span><span class="tag">GM</span><span class="tag">MN</span><span class="tag">MS</span><span class="tag">SI</span><span class="tag">CX</span><span class="tag">DUP</span></div>
+      <p>Limiares dos slides de CodeSmells; o refactoring da teoria fica indicado.</p></div>
+    <div class="card"><div class="label">2 de legibilidade</div><h3 style="margin-top:6px">Pedidos com <span class="id">--readability</span></h3>
+      <div class="tags"><span class="tag tag--sys">Rename (SI)</span><span class="tag tag--sys">Name the Constant (MN)</span></div>
+      <p>Mudam nomes, por isso não entram no refactoring por omissão.</p></div>
+  </div>
+  <table class="res compact" style="margin-top:22px;font-size:16px">
+    <thead><tr><th>Transformação</th><th>Não se aplica quando…</th><th>Porquê</th></tr></thead>
+    <tbody>
+      <tr><td><span class="id">e == true</span> → <span class="id">e</span></td><td><span class="id">e</span> é <span class="id">int</span></td><td>em C, <span class="id">2 == true</span> é falso</td></tr>
+      <tr><td><span class="id">c + 0</span> → <span class="id">c</span></td><td><span class="id">c</span> é <span class="id">char</span></td><td><span class="id">print(c + 0)</span> imprime 97; <span class="id">print(c)</span> imprime <span class="id">a</span></td></tr>
+      <tr><td><span class="id">e * 0</span> → <span class="id">0</span> · <span class="id">if (c) A else A</span> → <span class="id">A</span></td><td>há chamadas</td><td>a chamada pode ter efeitos</td></tr>
+      <tr><td><span class="id">{ a; { b } }</span> → <span class="id">{ a; b }</span></td><td>o bloco interior declara variáveis</td><td>mudaria o âmbito</td></tr>
+    </tbody>
+  </table>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>David</b></p>
+    <p><b>~75 s.</b> O catálogo tem 17 smells em três grupos. Os 8 automáticos têm uma propriedade importante: a deteção é exatamente o conjunto de posições onde o refactoring se aplica. Assim, o que detetamos, o que eliminamos e o TD que pagamos são sempre coerentes. Sete deles também se injetam, e cada injeção é a inversa do refactoring.</p>
+    <p>Os 9 estruturais, como função longa ou estado global, são detetados e entram no TD, mas o refactoring exige decisões de desenho. Dois deles têm refactorings de legibilidade, que o Alexandre vai mostrar.</p>
+    <p>O mais importante são as salvaguardas. Por exemplo, x == true só vira x se x for bool, porque em C 2 == true é falso. E c + 0 com c do tipo char imprime 97 em vez da letra. Na dúvida, não transformamos.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 06 · ELIMINAÇÃO -->
+<section class="slide" data-part="d" data-title="Eliminação de smells">
+  <div class="kicker"><span class="kicker__num">06</span>Eliminação<span class="kicker__who">David Serreira</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 15</span></div>
+  <h2 class="title">Um único <span class="id">innermost</span> com todos os refactorings,<br>repetido até ao ponto fixo.</h2>
+  <div class="cols" style="grid-template-columns:1fr 1fr 236px;gap:20px;margin-top:24px">
+<pre class="code code--sm"><div class="code__head"><b>examples/statistics.sdvm</b><span>excerto · antes</span></div><span class="k">bool</span> is_positive(<span class="k">int</span> value) {
+    <span class="k">if</span> (<span class="bad">value &gt; <span class="n">0</span> == <span class="k">true</span></span>) {   <span class="sm">// RB</span>
+        <span class="bad"><span class="k">return true</span>;</span>         <span class="sm">// RB</span>
+    } <span class="k">else</span> {
+        <span class="k">return false</span>;
+    }
+}
+
+<span class="k">int</span> count_positive() {
+    <span class="k">int</span> count = <span class="n">0</span>;
+    <span class="bad"><span class="k">int</span> unused = <span class="n">42</span>;</span>          <span class="sm">// UV</span>
+    <span class="k">for</span> (<span class="k">int</span> i = <span class="n">0</span>; i &lt; <span class="n">6</span>; i = i + <span class="n">1</span>) {
+        <span class="bad"><span class="k">if</span> (is_positive(data[i])) {</span> <span class="sm">// CI</span>
+            <span class="k">if</span> (data[i] &lt; <span class="n">100</span>) {
+                count = count + <span class="n">1</span>;
+            }
+        }
+    }
+    <span class="k">return</span> count;
+    <span class="bad">print(count);</span>             <span class="sm">// DC</span>
+}</pre>
+<pre class="code code--sm"><div class="code__head"><b>--refactor --readability</b><span>depois</span></div><span class="good"><span class="k">int</span> CONST_6 = <span class="n">6</span>;</span>          <span class="ok">// MN</span>
+<span class="good"><span class="k">int</span> CONST_100 = <span class="n">100</span>;</span>
+
+<span class="k">bool</span> is_positive(<span class="k">int</span> value) {
+    <span class="good"><span class="k">return</span> value &gt; <span class="n">0</span>;</span>
+}
+
+<span class="k">int</span> count_positive() {
+    <span class="k">int</span> count = <span class="n">0</span>;
+    <span class="k">for</span> (<span class="k">int</span> i = <span class="n">0</span>; i &lt; CONST_6; i = i + <span class="n">1</span>) {
+        <span class="good"><span class="k">if</span> (is_positive(data[i]) &amp;&amp; data[i] &lt; CONST_100) {</span>
+            count = count + <span class="n">1</span>;
+        }
+    }
+    <span class="k">return</span> count;
+}</pre>
+    <div class="kpis kpis--1" style="gap:14px">
+      <div class="kpi kpi--dark"><div class="kpi__lab">Technical Debt</div><div class="kpi__ba"><span class="kpi__from" style="color:#FF9B85">78</span><span class="kpi__to">0<small>min</small></span></div><div class="kpi__note">15 min só com os automáticos</div></div>
+      <div class="kpi"><div class="kpi__lab">Rating</div><div class="kpi__ba"><span class="kpi__from">B</span><span class="kpi__to">A</span></div><div class="kpi__note">6,0% → 0%</div></div>
+      <div class="kpi"><div class="kpi__lab">Output</div><div class="kpi__ba"><span class="kpi__to" style="font-size:30px">igual</span></div><div class="kpi__tgt"><svg class="icon"><use href="#i-check-circle"/></svg>nas 3 versões</div></div>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>David</b></p>
+    <p><b>~75 s.</b> Este é um dos dois programas que escrevemos com smells de propósito. À esquerda: um booleano redundante, uma variável que nunca é lida, dois ifs que se podem juntar e um print depois do return.</p>
+    <p>A eliminação junta todos os refactorings num só worker e aplica-o com innermost, até não haver mais nada a mudar. Isto é preciso porque os refactorings se ativam uns aos outros: por exemplo, eliminar ramos idênticos deixa um bloco que depois tem de ser achatado.</p>
+    <p>O resultado é o da direita: o TD passa de 78 para 15 minutos só com os automáticos, e para 0 com os de legibilidade. O rating passa de B para A e o programa imprime exatamente o mesmo.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 07 · INJEÇÃO -->
+<section class="slide" data-part="d" data-title="Injeção de smells">
+  <div class="kicker"><span class="kicker__num">07</span>Injeção<span class="kicker__who">David Serreira</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min</span></div>
+  <h2 class="title">Cada injeção é a inversa de um refactoring,<br>por isso <span class="id">refactor(inject(p)) == p</span>.</h2>
+  <div class="cols cols--2" style="margin-top:28px">
+    <div class="prio">
+      <div class="prio__item"><span class="prio__n">1</span><div><h3>Escolher o tipo de smell</h3><p>Baralha os 7 tipos injetáveis e fica com o primeiro que tem posições candidatas no programa.</p></div></div>
+      <div class="prio__item"><span class="prio__n">2</span><div><h3>Escolher a posição com <span class="id">once_randomTP</span></h3><p>Uma posição uniforme entre as candidatas, com <span class="id">random.Random(seed)</span>, respeitando as mesmas salvaguardas.</p></div></div>
+      <div class="prio__item"><span class="prio__n">3</span><div><h3>Repetir N vezes</h3><p>A mesma seed dá sempre o mesmo programa: é isso que torna as experiências reprodutíveis.</p></div></div>
+    </div>
+    <div>
+<pre class="code"><div class="code__head"><b>--inject 3 --seed 3 factorial</b><span>RB · RA · DC</span></div><span class="k">int</span> factorial(<span class="k">int</span> n) {
+    <span class="k">if</span> (<span class="bad">!!(n <span class="bad">* <span class="n">1</span></span> &lt;= <span class="n">1</span>)</span>) {     <span class="sm">// RB, RA</span>
+        <span class="k">return</span> <span class="n">1</span>;
+    }
+    <span class="k">return</span> n * factorial(n - <span class="n">1</span>);
+}
+
+<span class="k">int</span> main() {
+    <span class="k">int</span> value;
+    read(value);
+    print(factorial(value));
+    <span class="k">return</span> <span class="n">0</span>;
+    <span class="bad">print(factorial(value));</span>     <span class="sm">// DC</span>
+}</pre>
+      <div class="verdict" style="margin-top:16px"><svg class="icon"><use href="#i-check-circle"/></svg><span>O <span class="id">refactor</span> devolve <b>exatamente</b> o <span class="id">factorial</span> original.</span></div>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>David</b></p>
+    <p><b>~60 s.</b> A injeção é mutation testing. Em cada passo escolhemos um tipo de smell que tenha onde ser posto e, com o once_randomTP, uma posição ao acaso. Aqui injetámos três smells no factorial: um duplo not, um vezes 1 e um print depois do return.</p>
+    <p>Cada injeção foi desenhada para ser a inversa de um refactoring e respeita as mesmas salvaguardas. Por isso temos uma propriedade forte para testar: o refactoring do programa injetado tem de ser igual ao original, com ==. O Alexandre vai mostrar que isto valeu em 900 casos.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 08 · MÉTRICAS E TD -->
+<section class="slide" data-part="d" data-title="Métricas e Technical Debt">
+  <div class="kicker"><span class="kicker__num">08</span>Métricas e Technical Debt<span class="kicker__who">David Serreira</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min</span></div>
+  <h2 class="title">O TD usa o modelo e os tempos de correção<br>do próprio SonarQube.</h2>
+  <div class="cols" style="grid-template-columns:1fr 600px;margin-top:24px">
+    <div>
+      <div class="card" style="padding:20px 24px">
+        <div class="label">Métricas por função e por programa</div>
+        <ul class="bul">
+          <li><b>LOC e NCLOC</b>, este sobre o código <i>pretty-printed</i> (layout comum)</li>
+          <li><b>Funções, parâmetros, ifs, ciclos, returns</b></li>
+          <li><b>CC = 1 + if/while/for + &amp;&amp;/||</b>: conta o curto-circuito, como o SonarQube</li>
+          <li><b>Aninhamento</b> máximo e <b>Halstead</b> (V, D, E); <b>nº de smells</b> por tipo</li>
+        </ul>
+      </div>
+<pre class="formula">Principal = Σ custo(smell) + Σ<sub>CC&gt;10</sub> (10 + CC − 10) min
+Custo dev = NCLOC × 30 min
+TD ratio  = Principal ÷ Custo dev
+Rating    A ≤ 5% &lt; B ≤ 10% &lt; C ≤ 20% &lt; D ≤ 50% &lt; E</pre>
+      <p class="src">"Como sei quanto tempo um engenheiro leva a resolver o smell?" O SonarQube dá um tempo a cada regra: usamos o da regra equivalente.</p>
+    </div>
+    <table class="res compact">
+      <thead><tr><th>Smell</th><th>Regra SonarQube</th><th class="num">Custo</th></tr></thead>
+      <tbody>
+        <tr><td>RB · Redundant Boolean</td><td><span class="id">S1125</span></td><td class="num">5 min</td></tr>
+        <tr><td>CI · Collapsible Nested If</td><td><span class="id">S1066</span></td><td class="num">5 min</td></tr>
+        <tr><td>DC · Dead Code</td><td><span class="id">S1763</span></td><td class="num">5 min</td></tr>
+        <tr><td>IB · Identical Branches</td><td><span class="id">S3923</span></td><td class="num">15 min</td></tr>
+        <tr><td>SA · Self-Assignment</td><td><span class="id">S1656</span></td><td class="num">3 min</td></tr>
+        <tr><td>UV · Unused Variable</td><td><span class="id">S1481</span></td><td class="num">5 min</td></tr>
+        <tr><td>LF · Long Function</td><td><span class="id">S138</span></td><td class="num">20 min</td></tr>
+        <tr><td>GM · Global Mutable State</td><td><span class="id">S2696</span></td><td class="num">20 min</td></tr>
+        <tr><td>MS · Magic String</td><td><span class="id">S1192</span></td><td class="num">2 + 2/repet.</td></tr>
+        <tr><td>CX · Complex Conditional</td><td><span class="id">S1067</span></td><td class="num">5 + 1/op. a mais</td></tr>
+        <tr><td>CC acima de 10</td><td><span class="id">S1541</span></td><td class="num">10 + 1/ponto</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>David</b></p>
+    <p><b>~60 s.</b> As métricas são as pedidas: linhas de código, ifs, complexidade ciclomática, número de smells e TD, e juntámos o aninhamento e o Halstead. As linhas medem-se sobre o código pretty-printed, para que o estilo de quem escreveu não conte.</p>
+    <p>Para o TD seguimos o modelo do SonarQube: o principal é a soma do tempo de corrigir cada smell, a dividir pelo custo de escrever o programa, a 30 minutos por linha, com a mesma escala de A a E. Na aula ficou a pergunta de como saber quanto tempo um engenheiro leva a corrigir um smell. A nossa resposta é: o SonarQube já define esse tempo para cada regra, e nós usamos o da regra equivalente, lido no nosso servidor. A tabela completa está no apêndice A1.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 09 · EUROS -->
+<section class="slide" data-part="d" data-title="TD em euros">
+  <div class="kicker"><span class="kicker__num">09</span>Technical Debt em euros<span class="kicker__who">David Serreira</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>30 s</span></div>
+  <h2 class="title">Quanto custa a dívida? Cerca de 24 € por hora<br>de um engenheiro de software em Portugal.</h2>
+  <div class="chain chain--a" style="margin-top:30px">
+    <div class="chain__node"><div class="chain__box">salário bruto<br>anual (14 meses)</div><div class="chain__mem">34 000 €<small>mediana de um engenheiro de software</small></div></div>
+    <div class="chain__link"><svg class="icon"><use href="#i-arrow"/></svg></div>
+    <div class="chain__node"><div class="chain__box">+ TSU 23,75% + seguro 1%<br>+ refeição 10,46 €/dia</div><div class="chain__mem">44 821 €<small>custo anual para a empresa</small></div></div>
+    <div class="chain__link"><svg class="icon"><use href="#i-arrow"/></svg></div>
+    <div class="chain__node"><div class="chain__box">÷ horas de trabalho<br>por ano</div><div class="chain__mem">1 840 h<small>230 dias úteis × 8 h</small></div></div>
+    <div class="chain__link"><svg class="icon"><use href="#i-arrow"/></svg></div>
+    <div class="chain__node"><div class="chain__box">custo de<br>uma hora</div><div class="chain__mem">24,36 €<small>≈ 0,41 € por minuto de dívida</small></div></div>
+  </div>
+  <div class="cols cols--2-1" style="margin-top:28px">
+    <table class="res compact" style="font-size:16px">
+      <thead><tr><th>Perfil</th><th class="num">Salário</th><th class="num">€ / hora</th><th class="num">statistics (78 min)</th><th class="num">inventory (309 min)</th></tr></thead>
+      <tbody>
+        <tr><td>Júnior</td><td class="num">24 000 €</td><td class="num">17,58</td><td class="num">22,85 €</td><td class="num">90,53 €</td></tr>
+        <tr style="background:var(--accent-soft)"><td>Mediana (por omissão)</td><td class="num">34 000 €</td><td class="num">24,36</td><td class="num">31,67 €</td><td class="num">125,45 €</td></tr>
+        <tr><td>Sénior (7+ anos)</td><td class="num">48 000 €</td><td class="num">33,85</td><td class="num">44,01 €</td><td class="num">174,33 €</td></tr>
+        <tr><td>Média do setor tech</td><td class="num">53 671 €</td><td class="num">37,70</td><td class="num">49,00 €</td><td class="num">194,13 €</td></tr>
+      </tbody>
+    </table>
+    <div class="card card--muted" style="padding:18px 22px">
+      <ul class="bul" style="margin-top:0">
+        <li>O <b>rácio e o rating não mudam</b> com o salário</li>
+        <li>É um <b>limite inferior</b>: sem custos indiretos</li>
+        <li><span class="id">--salary 48000</span> muda o salário</li>
+      </ul>
+      <p class="muted" style="margin-top:12px;font-size:15px">Fontes: NettoCalc, Indeed, Tech Talent Trends Report 2026, Segurança Social (relatório, §6.3).</p>
+    </div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>David</b></p>
+    <p><b>~30 s.</b> Também nos pediram para passar o TD para euros. Partimos do salário mediano de um engenheiro de software em Portugal, 34 mil euros brutos. A empresa paga ainda a TSU, o seguro e o subsídio de refeição: quase 45 mil euros por ano. A dividir por 1840 horas, dá cerca de 24 euros por hora. O statistics tinha 78 minutos de dívida, cerca de 32 euros. O salário muda-se com --salary, e o rating não depende dele. Passo ao Alexandre.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 10 · LEGIBILIDADE -->
+<section class="slide" data-part="a" data-title="Refactorings de legibilidade">
+  <div class="kicker"><span class="kicker__num">10</span>Refactorings de legibilidade<span class="kicker__who">Alexandre Correia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min</span></div>
+  <h2 class="title">Rename e Name the Constant mudam os nomes,<br>nunca o que o programa faz.</h2>
+  <div class="cols cols--2" style="margin-top:26px">
+    <div class="card">
+      <div class="card__top"><span class="id">SI</span><h3>Rename</h3></div>
+      <div class="ba-code">
+<pre class="code code--sm"><span class="k">int</span> <span class="bad">f</span>(<span class="k">int</span> <span class="bad">a</span>) {
+    <span class="k">int</span> <span class="bad">x</span> = a + <span class="n">1</span>;
+    <span class="k">return</span> x;
+}</pre>
+        <svg class="icon"><use href="#i-arrow"/></svg>
+<pre class="code code--sm"><span class="k">int</span> <span class="good">function</span>(<span class="k">int</span> <span class="good">number</span>) {
+    <span class="k">int</span> <span class="good">number1</span> = number + <span class="n">1</span>;
+    <span class="k">return</span> number1;
+}</pre>
+      </div>
+      <ul class="bul">
+        <li>Renomeia a declaração e <b>todos os usos</b>; o nome vem do tipo e nunca colide</li>
+        <li><b>Não se aplica</b> a contadores do <span class="id">for</span> nem quando há <i>shadowing</i></li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="card__top"><span class="id">MN</span><h3>Name the Constant</h3></div>
+      <div class="ba-code">
+<pre class="code code--sm">total = n * <span class="bad"><span class="n">100</span></span>;</pre>
+        <svg class="icon"><use href="#i-arrow"/></svg>
+<pre class="code code--sm"><span class="good"><span class="k">int</span> CONST_100 = <span class="n">100</span>;</span>
+...
+total = n * <span class="good">CONST_100</span>;</pre>
+      </div>
+      <ul class="bul">
+        <li>Um valor, uma constante (também <span class="id">CONST_2_5</span>)</li>
+        <li><b>Não se aplica</b> a 0 e 1, nem a valores que já inicializam uma declaração (<span class="id">int max = 100;</span>)</li>
+      </ul>
+    </div>
+  </div>
+  <div class="verdict verdict--warn"><svg class="icon"><use href="#i-info"/></svg><span>São <b>opt-in</b> (<span class="id">--readability</span>): os nomes são mecânicos. E Magic String não tem refactoring, porque o SDVM <b>não tem tipo <span class="id">string</span></b>.</span></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre</b></p>
+    <p><b>~60 s.</b> Implementei dois refactorings de legibilidade sobre smells estruturais. O Rename troca nomes de uma letra por um nome derivado do tipo, na declaração e em todos os usos, e garante que o nome novo não existe. Não mexe nos contadores do for nem quando há shadowing, porque aí podia mudar a que variável um uso se refere.</p>
+    <p>O Name the Constant troca um número mágico por uma constante global. Não se aplica a 0 e 1, nem a valores que já são o inicializador de uma variável.</p>
+    <p>Ficam como opção porque os nomes são mecânicos: a ferramenta não sabe que 100 é um máximo de itens. E o Magic String não tem refactoring, porque a linguagem não tem tipo string.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 11 · INTERPRETADOR E TESTES -->
+<section class="slide" data-part="a" data-title="Interpretador e testes">
+  <div class="kicker"><span class="kicker__num">11</span>Interpretador e testes<span class="kicker__who">Alexandre Correia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 15</span></div>
+  <h2 class="title">Um interpretador com a semântica de C prova que original,<br>injetado e refatorado imprimem o mesmo.</h2>
+  <div class="cols cols--2" style="margin-top:24px">
+    <div class="card" style="padding:20px 24px">
+      <div class="label">Semântica de C</div>
+      <ul class="bul">
+        <li><span class="id">int</span> de 32 bits, com overflow que dá a volta</li>
+        <li><span class="id">-7 / 2 == -3</span> e <span class="id">-7 % 2 == -1</span>; curto-circuito em <span class="id">&amp;&amp;</span> e <span class="id">||</span></li>
+        <li>âmbitos por bloco; <span class="id">char</span> e <span class="id">bool</span> contam como <span class="id">int</span></li>
+      </ul>
+      <div class="label" style="margin-top:16px">Onde a spec é omissa: escolhas determinísticas</div>
+      <ul class="bul bul--sys">
+        <li>variável sem valor começa a 0; <span class="id">char</span> sem sinal</li>
+        <li><span class="id">break</span> fora de um ciclo ou <span class="id">inf</span> → <span class="id">int</span>: erro de execução</li>
+        <li>programa que não termina: erro ao fim de 1 000 000 passos</li>
+      </ul>
+    </div>
+<pre class="code" style="align-self:start"><div class="code__head"><b>--verify --inject 6 --seed 3 --readability</b><span>factorial · stdin 5</span></div>original                  <span class="ok">igual</span>     1 linhas impressas, main devolveu 0
+injetado (6)              <span class="ok">igual</span>     1 linhas impressas, main devolveu 0
+refatorado                <span class="ok">igual</span>     1 linhas impressas, main devolveu 0
+refatorado + legibilidade <span class="ok">igual</span>     1 linhas impressas, main devolveu 0</pre>
+  </div>
+  <div class="suites" style="margin-top:22px">
+    <div class="suite"><h3>Testes</h3><div class="suite__n"><b>70</b><span>unittest, ~35 s</span></div></div>
+    <div class="suite"><h3>Cobertura</h3><div class="suite__n"><b>96%</b><span>coverage.py</span></div></div>
+    <div class="suite"><h3>Exemplos da spec</h3><div class="suite__n"><b>15/15</b><span>com o output esperado</span></div></div>
+    <div class="suite"><h3>Salvaguardas</h3><div class="suite__n"><b>4</b><span>programas "perigosos" intactos</span></div></div>
+  </div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre</b></p>
+    <p><b>~75 s.</b> Comparar ASTs mostra que o refactoring desfaz a injeção, mas não mostra que nenhuma transformação muda o comportamento. Para isso escrevi um interpretador com a semântica de C: inteiros de 32 bits com overflow, a divisão e o resto de C, curto-circuito e âmbitos por bloco. Onde a spec não diz nada, escolhemos comportamentos determinísticos, para que duas versões se possam comparar.</p>
+    <p>O --verify executa as versões e compara o output: aqui, o factorial com 6 smells injetados imprime o mesmo em todas. No total temos 70 testes, 96% de cobertura, e testes específicos para os programas perigosos, que confirmam que as salvaguardas existem por boas razões.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 12 · RESULTADOS -->
+<section class="slide" data-part="a" data-title="Resultados experimentais">
+  <div class="kicker"><span class="kicker__num">12</span>Resultados<span class="kicker__who">Alexandre Correia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min 15</span></div>
+  <h2 class="title">Em 900 injeções, o refactoring desfez sempre<br>a injeção e o output nunca mudou.</h2>
+  <div class="cols" style="grid-template-columns:1fr 400px;margin-top:26px">
+    <div class="card" style="padding:22px 26px">
+      <div class="label">TD médio depois de injetar N smells · 15 programas × 10 seeds</div>
+      <div class="mbars" style="margin-top:20px">
+        <div class="mbar"><span class="mbar__name">N = 0</span><div class="mbar__track"><i style="width:9.5%"></i></div><span class="mbar__val">8 min <small>· 3,36 € · 2,1%</small></span></div>
+        <div class="mbar"><span class="mbar__name">N = 2</span><div class="mbar__track"><i style="width:23.8%"></i></div><span class="mbar__val">20 min <small>· 8,31 € · 4,6%</small></span></div>
+        <div class="mbar"><span class="mbar__name">N = 4</span><div class="mbar__track"><i style="width:41.7%"></i></div><span class="mbar__val">35 min <small>· 14,30 € · 6,4%</small></span></div>
+        <div class="mbar"><span class="mbar__name">N = 6</span><div class="mbar__track"><i style="width:59.5%"></i></div><span class="mbar__val">50 min <small>· 20,35 € · 7,8%</small></span></div>
+        <div class="mbar"><span class="mbar__name">N = 8</span><div class="mbar__track"><i style="width:78.6%"></i></div><span class="mbar__val">66 min <small>· 26,66 € · 8,8%</small></span></div>
+        <div class="mbar"><span class="mbar__name">N = 10</span><div class="mbar__track"><i style="width:100%"></i></div><span class="mbar__val">84 min <small>· 34,10 € · 9,6%</small></span></div>
+      </div>
+      <p class="src" style="margin-top:16px">Cerca de 7,6 min (3 €) por smell. Com 4 smells, 112 dos 150 casos já saíram do rating A.</p>
+    </div>
+    <div class="kpis kpis--1" style="gap:14px">
+      <div class="kpi kpi--dark"><div class="kpi__lab">refactor(inject(p)) == p</div><div class="kpi__ba"><span class="kpi__to">100%</span></div><div class="kpi__note">900 de 900 casos</div></div>
+      <div class="kpi"><div class="kpi__lab">Output igual nas 3 versões</div><div class="kpi__ba"><span class="kpi__to">100%</span></div><div class="kpi__note">900 de 900 casos</div></div>
+      <div class="kpi"><div class="kpi__lab">Um smell de cada tipo</div><div class="kpi__ba"><span class="kpi__to">100%</span></div><div class="kpi__note">760 casos: detetado, eliminado, mesmo output</div></div>
+    </div>
+  </div>
+  <div class="verdict verdict--warn" style="margin-top:18px"><svg class="icon"><use href="#i-info"/></svg><span><b>Os smells interagem:</b> um IB injetado dentro de outro esconde-o e cria Deep Nesting. O <span class="id">innermost</span> desfaz os dois (apêndice A4).</span></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre</b></p>
+    <p><b>~75 s.</b> Para as experiências injetámos 0 a 10 smells em cada um dos 15 programas da spec, com 10 seeds: 900 casos. Em todos, o refactoring devolveu exatamente o programa original, e as três versões imprimiram o mesmo. Injetando um smell de cada tipo, mais 760 casos, todos foram detetados e eliminados.</p>
+    <p>O TD cresce quase linearmente, cerca de 3 euros por smell. Um caso interessante: um ramo idêntico injetado dentro de outro esconde o de fora, mas o innermost resolve primeiro o de dentro e depois o de fora. É a razão para iterarmos até ao ponto fixo.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 13 · SONARQUBE -->
+<section class="slide" data-part="a" data-title="SonarQube no nosso código">
+  <div class="kicker"><span class="kicker__num">13</span>SonarQube no nosso código<span class="kicker__who">Alexandre Correia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>1 min</span></div>
+  <h2 class="title">No nosso próprio código, o SonarQube encontrou<br>um teste que não testava nada.</h2>
+  <div class="kpis kpis--4" style="margin-top:28px">
+    <div class="kpi kpi--dark"><div class="kpi__lab">Quality gate</div><div class="kpi__ba"><span class="kpi__from" style="color:#FF9B85;font-size:18px">ERROR</span><span class="kpi__to">OK</span></div><div class="kpi__note">perfil e gate <i>Sonar way</i></div></div>
+    <div class="kpi"><div class="kpi__lab">Bugs · code smells</div><div class="kpi__ba"><span class="kpi__from">1 · 1</span><span class="kpi__to">0 · 0</span></div><div class="kpi__note">reliability C → A</div></div>
+    <div class="kpi"><div class="kpi__lab">Cobertura</div><div class="kpi__ba"><span class="kpi__from">90,4%</span><span class="kpi__to">95,9<small>%</small></span></div><div class="kpi__note">coverage.py → coverage.xml</div></div>
+    <div class="kpi"><div class="kpi__lab">Technical Debt</div><div class="kpi__ba"><span class="kpi__from">10 min</span><span class="kpi__to">0<small>min</small></span></div><div class="kpi__note">2 248 NCLOC, 0% duplicação</div></div>
+  </div>
+  <table class="res" style="margin-top:24px">
+    <thead><tr><th>Regra</th><th>Onde</th><th>Problema</th><th>Correção</th></tr></thead>
+    <tbody>
+      <tr><td><span class="id">S5863</span> · bug</td><td><span class="id">tests/test_sdvm.py</span></td><td class="bad">A asserção comparava a mesma expressão dos dois lados: nunca podia falhar</td><td>Calcular as duas injeções em separado e compará-las</td></tr>
+      <tr><td><span class="id">S8495</span> · smell</td><td><span class="id">interpreter.outcome</span></td><td class="warn">Devolvia tuplos de 2 e de 3 elementos</td><td>Devolve sempre 3 elementos</td></tr>
+    </tbody>
+  </table>
+  <div class="patterns"><span class="tag tag--sys">SonarQube Community Build em Docker</span><span class="tag tag--line">sonar-scanner-cli</span><span class="tag tag--line">sonar-project.properties</span><span class="tag tag--line">pyztrategic excluída (código da UC)</span></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre</b></p>
+    <p><b>~60 s.</b> O SonarQube não analisa SDVM, por isso usámo-lo, como pedia o enunciado, no código Python do projeto, em Docker e com a cobertura dos testes. No início o quality gate falhava com duas issues. A mais interessante: um teste com uma asserção que comparava a mesma expressão dos dois lados, ou seja, um teste que nunca podia falhar. Corrigimos as duas e a cobertura subiu para quase 96%: 0 bugs, 0 code smells e 0 minutos de dívida. É o mesmo modelo de TD que usamos nos programas SDVM.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= 14 · FECHO -->
+<section class="slide s-end" data-part="fecho" data-title="Conclusão e perguntas">
+  <div class="kicker"><span class="kicker__num">14</span>Conclusão<span class="kicker__who">Alexandre Correia</span><span class="kicker__time"><svg class="icon"><use href="#i-clock"/></svg>30 s</span></div>
+  <h2 class="title">Um catálogo seguro, um TD em minutos e em euros,<br>e 900 programas injetados sem uma diferença.</h2>
+  <div class="stats">
+    <div class="stat stat--accent"><strong>17</strong><span>smells no catálogo, 8 eliminados automaticamente</span></div>
+    <div class="stat"><strong>100<small>%</small></strong><span>dos 900 casos: injeção desfeita e o mesmo output</span></div>
+    <div class="stat"><strong>24<small>€/h</small></strong><span>TD em euros, com os tempos do SonarQube</span></div>
+    <div class="stat"><strong>0</strong><span>issues no SonarQube, 96% de cobertura</span></div>
+  </div>
+  <div class="next">
+    <div class="next__title"><h3>Trabalho futuro</h3><p>o que ficou de fora</p></div>
+    <div class="next__item"><b>Refactorings estruturais</b><span>Extract Function, Decompose Conditional, Replace Global with Parameter</span></div>
+    <div class="next__item"><b>O juro do TD</b><span>pesar cada smell pelo número de chamadas à função</span></div>
+    <div class="next__item"><b>Linhas nos findings</b><span>guardar a posição de cada nó no parser, com o <em class="id" style="font-style:normal">mark()</em> do parsy</span></div>
+  </div>
+  <div class="thanks"><h3>Obrigado<span>.</span> Perguntas?</h3><p>Grupo 4 · Francisco Maia · David Serreira · Alexandre Correia<br>github.com/davidserreira/SDVM-parserG4 · relatorio.md</p></div>
+  <aside class="notes">
+    <p class="who">Apresenta: <b>Alexandre (fecho) · todos (perguntas)</b></p>
+    <p><b>~30 s.</b> Em resumo: um catálogo de 17 smells com salvaguardas de semântica, um TD com os tempos do SonarQube, em minutos e em euros, e uma validação em 900 programas injetados sem uma única diferença. Ficaram de fora os refactorings estruturais, o juro do TD e as linhas nos findings. Obrigado; estamos disponíveis para perguntas.</p>
+  </aside>
+</section>
+
+<!-- ======================================================= APÊNDICE -->
+<!-- ------------------------------------------------------- A1 -->
+<section class="slide s-appx" data-part="apendice" data-title="A1 · Catálogo completo">
+  <div class="kicker"><span class="kicker__num">A1</span>Apêndice</div>
+  <h2 class="title">Os 17 smells, a regra equivalente do SonarQube<br>e o tempo de correção que usamos no TD.</h2>
+  <table class="res compact" style="margin-top:20px;font-size:14.5px">
+    <thead><tr><th>Código</th><th>Smell</th><th>Deteção · refactoring</th><th>SonarQube</th><th class="num">Custo</th></tr></thead>
+    <tbody>
+      <tr><td>RB</td><td>Redundant Boolean</td><td><span class="id">e == true</span>, <span class="id">!!e</span>, <span class="id">e &amp;&amp; true</span> → <span class="id">e</span> (só com <span class="id">e</span> bool)</td><td><span class="id">S1125</span></td><td class="num">5 min</td></tr>
+      <tr><td>CI</td><td>Collapsible Nested If</td><td><span class="id">if (a) { if (b) s }</span> → <span class="id">if (a &amp;&amp; b) s</span> (sem <span class="id">else</span>)</td><td><span class="id">S1066</span></td><td class="num">5 min</td></tr>
+      <tr><td>DC</td><td>Dead Code</td><td>depois de <span class="id">return</span>/<span class="id">break</span>/<span class="id">continue</span>; <span class="id">if (true/false)</span>; <span class="id">while (false)</span></td><td><span class="id">S1763</span></td><td class="num">5 min</td></tr>
+      <tr><td>IB</td><td>Identical Branches</td><td><span class="id">if (c) A else A</span> → <span class="id">A</span> (<span class="id">c</span> sem chamadas)</td><td><span class="id">S3923</span></td><td class="num">15 min</td></tr>
+      <tr><td>NB</td><td>Nested Block</td><td><span class="id">{ a; { b } }</span> → <span class="id">{ a; b }</span> (bloco interior sem declarações)</td><td><span class="id">S1199</span></td><td class="num">10 min</td></tr>
+      <tr><td>RA</td><td>Redundant Arithmetic</td><td><span class="id">e + 0</span>, <span class="id">e * 1</span>, … → <span class="id">e</span> (int/double); <span class="id">e * 0</span> → <span class="id">0</span> (int, sem chamadas)</td><td>— (como S1125)</td><td class="num">5 min</td></tr>
+      <tr><td>SA</td><td>Self-Assignment</td><td>remove <span class="id">x = x;</span></td><td><span class="id">S1656</span></td><td class="num">3 min</td></tr>
+      <tr><td>UV</td><td>Unused Variable</td><td>remove a local nunca lida (sem escritas nem chamadas no inicializador)</td><td><span class="id">S1481</span></td><td class="num">5 min</td></tr>
+      <tr><td>LF</td><td>Long Function</td><td>NCLOC da função &gt; 40 · Extract Function</td><td><span class="id">S138</span></td><td class="num">20 min</td></tr>
+      <tr><td>LP</td><td>Long Parameter List</td><td>≥ 4 parâmetros · Introduce Parameter Object</td><td><span class="id">S107</span></td><td class="num">20 min</td></tr>
+      <tr><td>DN</td><td>Deep Nesting</td><td>if/while/for aninhados &gt; 3 · Extract Function</td><td><span class="id">S134</span></td><td class="num">10 min</td></tr>
+      <tr><td>GM</td><td>Global Mutable State</td><td>a função escreve numa global · Replace Global with Parameter</td><td><span class="id">S2696</span></td><td class="num">20 min</td></tr>
+      <tr><td>MN</td><td>Magic Number</td><td>literal fora de {0, 1} · <b>Name the Constant</b></td><td><span class="id">S109</span></td><td class="num">5 min</td></tr>
+      <tr><td>MS</td><td>Magic String</td><td>a mesma string ≥ 2 vezes · sem refactoring (não há <span class="id">string</span>)</td><td><span class="id">S1192</span></td><td class="num">2 + 2/repet.</td></tr>
+      <tr><td>SI</td><td>Short Identifier</td><td>nome com 1 carácter (exceto contadores do <span class="id">for</span>) · <b>Rename</b></td><td><span class="id">S117</span></td><td class="num">2 min</td></tr>
+      <tr><td>CX</td><td>Complex Conditional</td><td>≥ 3 operadores <span class="id">&amp;&amp;</span>/<span class="id">||</span> · Decompose Conditional</td><td><span class="id">S1067</span></td><td class="num">5 + 1/op. a mais</td></tr>
+      <tr><td>DUP</td><td>Duplicated Code</td><td>≥ 3 instruções iguais em ≥ 2 sítios · Extract Function</td><td><span class="id">S4144</span></td><td class="num">15 min</td></tr>
+    </tbody>
+  </table>
+  <p class="src">Tempos lidos no nosso servidor (<span class="id">api/rules/show</span>), das regras de Java e Python. Os limiares são nossos (slides de CodeSmells). Complexidade: S1541, 10 min + 1 por ponto acima de CC 10.</p>
+  <aside class="notes"><p class="who">Responde: <b>David</b></p>
+    <p>RA não tem regra equivalente e usa o tempo do S1125. O SonarQube atual mede a duplicação mas já não lhe dá tempo de correção, por isso o DUP usa a S4144 (funções idênticas), que se corrige da mesma maneira. MS e CX são lineares, como no SonarQube.</p>
+  </aside>
+</section>
+
+<!-- ------------------------------------------------------- A2 -->
+<section class="slide s-appx" data-part="apendice" data-title="A2 · Métricas dos exemplos">
+  <div class="kicker"><span class="kicker__num">A2</span>Apêndice</div>
+  <h2 class="title">Os 15 exemplos da spec quase não têm dívida:<br>24 Magic Numbers e 2 Short Identifiers.</h2>
+  <table class="res compact" style="margin-top:20px">
+    <thead><tr><th>Programa</th><th class="num">NCLOC</th><th class="num">ifs</th><th class="num">ciclos</th><th class="num">CC total</th><th class="num">CC máx</th><th class="num">Halstead V</th><th>Smells</th><th class="num">TD</th><th class="num">€</th><th class="num">Rating</th></tr></thead>
+    <tbody>
+      <tr><td>array_maximum</td><td class="num">13</td><td class="num">1</td><td class="num">1</td><td class="num">3</td><td class="num">3</td><td class="num">175,7</td><td>MN×1, SI×1</td><td class="num">7 min</td><td class="num">2,84</td><td class="num">A</td></tr>
+      <tr><td>arrays_and_sum</td><td class="num">9</td><td class="num">0</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">137,6</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>control_flow</td><td class="num">20</td><td class="num">3</td><td class="num">1</td><td class="num">7</td><td class="num">7</td><td class="num">236,8</td><td>MN×6</td><td class="num">30 min</td><td class="num">12,18</td><td class="num">A</td></tr>
+      <tr><td>even_or_odd</td><td class="num">10</td><td class="num">1</td><td class="num">0</td><td class="num">2</td><td class="num">2</td><td class="num">57,4</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>factorial</td><td class="num">12</td><td class="num">1</td><td class="num">0</td><td class="num">3</td><td class="num">2</td><td class="num">78,9</td><td>SI×1</td><td class="num">2 min</td><td class="num">0,81</td><td class="num">A</td></tr>
+      <tr><td>fibonacci</td><td class="num">14</td><td class="num">0</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">125,8</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>greatest_common_divisor</td><td class="num">13</td><td class="num">0</td><td class="num">1</td><td class="num">3</td><td class="num">2</td><td class="num">96,2</td><td>MN×2</td><td class="num">10 min</td><td class="num">4,06</td><td class="num">A</td></tr>
+      <tr><td>io_and_void</td><td class="num">11</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">1</td><td class="num">36,0</td><td>—</td><td class="num">0 min</td><td class="num">0,00</td><td class="num">A</td></tr>
+      <tr><td>leap_year</td><td class="num">16</td><td class="num">1</td><td class="num">0</td><td class="num">4</td><td class="num">4</td><td class="num">180,1</td><td>MN×3</td><td class="num">15 min</td><td class="num">6,09</td><td class="num">A</td></tr>
+      <tr><td>multiplication_table</td><td class="num">8</td><td class="num">0</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">77,7</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>prime_check</td><td class="num">23</td><td class="num">3</td><td class="num">1</td><td class="num">6</td><td class="num">4</td><td class="num">202,0</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>rectangle_area</td><td class="num">13</td><td class="num">0</td><td class="num">0</td><td class="num">3</td><td class="num">1</td><td class="num">111,0</td><td>MN×1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+      <tr><td>reverse_number</td><td class="num">13</td><td class="num">0</td><td class="num">1</td><td class="num">2</td><td class="num">2</td><td class="num">125,0</td><td>MN×3</td><td class="num">15 min</td><td class="num">6,09</td><td class="num">A</td></tr>
+      <tr><td>temperature_conversion</td><td class="num">8</td><td class="num">0</td><td class="num">0</td><td class="num">2</td><td class="num">1</td><td class="num">64,7</td><td>MN×3</td><td class="num">15 min</td><td class="num">6,09</td><td class="num">B</td></tr>
+      <tr><td>types_and_casts</td><td class="num">11</td><td class="num">0</td><td class="num">0</td><td class="num">1</td><td class="num">1</td><td class="num">113,3</td><td>—</td><td class="num">0 min</td><td class="num">0,00</td><td class="num">A</td></tr>
+    </tbody>
+  </table>
+  <p class="src">Nenhum tem smells automáticos (é a pré-condição de <span class="id">refactor(inject(p)) == p</span>) e a CC máxima é 7, abaixo de 10. O <span class="id">temperature_conversion</span> é B com 15 min porque só tem 8 NCLOC: o rácio pesa mais em programas pequenos.</p>
+  <aside class="notes"><p class="who">Responde: <b>David</b></p>
+    <p>A dívida dos 15 programas soma 124 min, cerca de 50 €. O control_flow tem o dobro da dívida do temperature_conversion e mesmo assim é A: é o efeito de dividir pelo custo de escrever o programa.</p>
+  </aside>
+</section>
+
+<!-- ------------------------------------------------------- A3 -->
+<section class="slide s-appx" data-part="apendice" data-title="A3 · Escolhas do interpretador">
+  <div class="kicker"><span class="kicker__num">A3</span>Apêndice</div>
+  <h2 class="title">Onde a spec é omissa, o interpretador escolhe<br>comportamentos determinísticos.</h2>
+  <table class="trace-table" style="margin-top:22px">
+    <thead><tr><th>Assunto</th><th>Escolha</th><th>Porquê</th></tr></thead>
+    <tbody>
+      <tr><td>Overflow de <span class="id">int</span></td><td>dá a volta nos 32 bits (<span class="id">INT_MIN % -1 == 0</span>)</td><td>em C é indefinido; assim é determinístico</td></tr>
+      <tr><td>Variável sem valor inicial</td><td>começa a 0</td><td>em C seria lixo</td></tr>
+      <tr><td><span class="id">print</span></td><td><span class="id">int</span> em decimal, <span class="id">double</span> como <span class="id">10.0</span>, <span class="id">bool</span> como <span class="id">true</span>/<span class="id">false</span></td><td>só tem de ser igual nas versões que se comparam</td></tr>
+      <tr><td><span class="id">char</span></td><td>8 bits, sem sinal (0–255), promovido a <span class="id">int</span> nas contas</td><td>em C depende do compilador</td></tr>
+      <tr><td>Divisão de <span class="id">double</span> por zero</td><td>erro de execução</td><td>o mesmo resultado que nos inteiros</td></tr>
+      <tr><td><span class="id">break</span>/<span class="id">continue</span> fora de um ciclo</td><td>erro de execução, não atravessa chamadas</td><td>em C nem compila</td></tr>
+      <tr><td><span class="id">inf</span>/<span class="id">nan</span> para <span class="id">int</span></td><td>erro de execução</td><td>em C é indefinido</td></tr>
+      <tr><td>Programa que não termina</td><td>erro ao fim de 1 000 000 passos</td><td>para os testes não bloquearem</td></tr>
+    </tbody>
+  </table>
+  <p class="src">Limitação: o interpretador não verifica tipos. Um programa mal tipado pode correr, mesmo que um compilador de C o rejeitasse.</p>
+  <aside class="notes"><p class="who">Responde: <b>Alexandre</b></p>
+    <p>Os três últimos casos foram corrigidos na revisão final: antes, um break fora de um ciclo podia atravessar uma chamada e interromper o ciclo de quem chamou, e converter inf para int rebentava com um erro do Python.</p>
+  </aside>
+</section>
+
+<!-- ------------------------------------------------------- A4 -->
+<section class="slide s-appx" data-part="apendice" data-title="A4 · Por tipo e evolução do TD">
+  <div class="kicker"><span class="kicker__num">A4</span>Apêndice</div>
+  <h2 class="title">Cada smell injetado é detetado e eliminado;<br>a evolução do TD mostra como interagem.</h2>
+  <div class="cols cols--2" style="margin-top:22px">
+    <div>
+      <table class="res compact">
+        <thead><tr><th>Smell</th><th>Programas com candidatos</th><th class="num">Casos</th><th class="num">Det. · elim. · output</th></tr></thead>
+        <tbody>
+          <tr><td>RB</td><td>12/15 · precisa de um <span class="id">bool</span></td><td class="num">120</td><td class="num good">100%</td></tr>
+          <tr><td>CI</td><td>1/15 · <span class="id">if</span> com <span class="id">&amp;&amp;</span>, sem <span class="id">else</span></td><td class="num">10</td><td class="num good">100%</td></tr>
+          <tr><td>DC</td><td>15/15</td><td class="num">150</td><td class="num good">100%</td></tr>
+          <tr><td>IB</td><td>10/15 · <span class="id">int</span> visível com valor</td><td class="num">100</td><td class="num good">100%</td></tr>
+          <tr><td>RA</td><td>15/15</td><td class="num">150</td><td class="num good">100%</td></tr>
+          <tr><td>SA</td><td>8/15 · precisa de uma atribuição</td><td class="num">80</td><td class="num good">100%</td></tr>
+          <tr><td>UV</td><td>15/15</td><td class="num">150</td><td class="num good">100%</td></tr>
+        </tbody>
+      </table>
+<pre class="code code--sm" style="margin-top:16px"><div class="code__head"><b>prime_check · passo +5</b><span>IB dentro de IB</span></div><span class="k">if</span> (number % divisor == <span class="n">0</span>) {
+    <span class="k">if</span> (number &gt; <span class="n">0</span> == <span class="k">true</span>)       <span class="sm">// IB do passo +1 (+ RB do +4)</span>
+        <span class="k">if</span> (divisor &gt; <span class="n">0</span>)          <span class="sm">// IB do passo +5</span>
+            <span class="k">return</span> <span class="n">0</span>;
+        <span class="k">else</span>
+            <span class="k">return</span> <span class="n">0</span>;
+    <span class="k">else</span>
+        <span class="k">return</span> <span class="n">0</span>;
+}</pre>
+    </div>
+    <table class="res compact">
+      <thead><tr><th>Passo</th><th>Smell injetado</th><th class="num">Smells</th><th class="num">TD</th><th class="num">€</th><th class="num">Rating</th></tr></thead>
+      <tbody>
+        <tr><td>original</td><td>—</td><td class="num">1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num">A</td></tr>
+        <tr><td>+1</td><td>IB</td><td class="num">2</td><td class="num">20 min</td><td class="num">8,12</td><td class="num">A</td></tr>
+        <tr><td>+2</td><td>DC (+ MS por arrasto)</td><td class="num">4</td><td class="num">29 min</td><td class="num">11,77</td><td class="num">A</td></tr>
+        <tr><td>+3</td><td>RA</td><td class="num">5</td><td class="num">34 min</td><td class="num">13,80</td><td class="num">A</td></tr>
+        <tr><td>+4</td><td>RB</td><td class="num">6</td><td class="num">39 min</td><td class="num">15,83</td><td class="num">A</td></tr>
+        <tr><td>+5</td><td>IB (esconde o +1, cria DN)</td><td class="num">7</td><td class="num">49 min</td><td class="num">19,89</td><td class="num warn">B</td></tr>
+        <tr><td>+6</td><td>UV</td><td class="num">8</td><td class="num">54 min</td><td class="num">21,92</td><td class="num">B</td></tr>
+        <tr><td>+7</td><td>SA</td><td class="num">9</td><td class="num">57 min</td><td class="num">23,14</td><td class="num">B</td></tr>
+        <tr><td>+8</td><td>RB</td><td class="num">10</td><td class="num">62 min</td><td class="num">25,17</td><td class="num">B</td></tr>
+        <tr><td>+9</td><td>DC (+ MS por arrasto)</td><td class="num">12</td><td class="num">71 min</td><td class="num">28,82</td><td class="num">B</td></tr>
+        <tr><td>+10</td><td>RA</td><td class="num">13</td><td class="num">76 min</td><td class="num">30,85</td><td class="num">B</td></tr>
+        <tr><td>refatorado</td><td>— (== original)</td><td class="num">1</td><td class="num">5 min</td><td class="num">2,03</td><td class="num good">A</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <aside class="notes"><p class="who">Responde: <b>Alexandre</b></p>
+    <p>No passo +5 o novo IB ficou dentro de um ramo do primeiro, por isso os ramos de fora deixaram de ser iguais. O innermost elimina primeiro o de dentro; na volta seguinte os ramos de fora voltam a ser iguais e o IB exterior sai, levando com ele o RB da condição.</p>
+  </aside>
+</section>
+
+<!-- ------------------------------------------------------- A5 -->
+<section class="slide s-appx" data-part="apendice" data-title="A5 · SonarQube por ficheiro">
+  <div class="kicker"><span class="kicker__num">A5</span>Apêndice</div>
+  <h2 class="title">O <span class="id">smells.py</span> tem 30% do código e 45% da complexidade:<br>é o catálogo, com três workers por smell.</h2>
+  <div class="cols cols--2-1" style="margin-top:22px">
+    <table class="res compact" style="font-size:16px">
+      <thead><tr><th>Ficheiro</th><th class="num">NCLOC</th><th class="num">Complexidade</th><th class="num">Cognitiva</th><th class="num">Cobertura</th></tr></thead>
+      <tbody>
+        <tr><td><span class="id">smells.py</span></td><td class="num">663</td><td class="num">288</td><td class="num">257</td><td class="num">97,7%</td></tr>
+        <tr><td><span class="id">interpreter.py</span></td><td class="num">327</td><td class="num">85</td><td class="num">93</td><td class="num warn">89,7%</td></tr>
+        <tr><td><span class="id">metrics.py</span></td><td class="num">197</td><td class="num">36</td><td class="num">37</td><td class="num">98,8%</td></tr>
+        <tr><td><span class="id">main.py</span></td><td class="num">186</td><td class="num">54</td><td class="num">65</td><td class="num">92,6%</td></tr>
+        <tr><td><span class="id">ast_sdvm.py</span></td><td class="num">182</td><td class="num">0</td><td class="num">0</td><td class="num">100%</td></tr>
+        <tr><td><span class="id">experiments.py</span></td><td class="num">173</td><td class="num">43</td><td class="num">41</td><td class="num">97,8%</td></tr>
+        <tr><td><span class="id">pretty_printer.py</span></td><td class="num">165</td><td class="num">45</td><td class="num">52</td><td class="num">93,7%</td></tr>
+        <tr><td><span class="id">parser_sdvm.py</span></td><td class="num">157</td><td class="num">20</td><td class="num">5</td><td class="num">100%</td></tr>
+        <tr><td><span class="id">strategies_ext.py</span></td><td class="num">113</td><td class="num">38</td><td class="num">34</td><td class="num">92,9%</td></tr>
+        <tr><td><span class="id">analysis.py</span></td><td class="num">85</td><td class="num">30</td><td class="num">23</td><td class="num">98,8%</td></tr>
+        <tr style="background:var(--idle-soft)"><td><b>Total</b></td><td class="num"><b>2 248</b></td><td class="num"><b>639</b></td><td class="num"><b>607</b></td><td class="num"><b>95,9%</b></td></tr>
+      </tbody>
+    </table>
+    <div class="card">
+      <h3>Configuração</h3>
+      <ul class="bul">
+        <li>Servidor: <span class="id">sonarqube:community</span> em Docker, porta 9001</li>
+        <li>Scanner: <span class="id">sonarsource/sonar-scanner-cli</span> em Docker</li>
+        <li><span class="id">sonar.sources=src</span>, <span class="id">sonar.tests=tests</span>, Python 3.12</li>
+        <li>Cobertura: <span class="id">coverage.py</span> → <span class="id">coverage.xml</span></li>
+        <li>Token na variável <span class="id">SONAR_TOKEN</span>, nunca no repositório</li>
+      </ul>
+      <p class="muted" style="margin-top:12px;font-size:15.5px">Nenhuma função passa os limiares do perfil <i>Sonar way</i>, incluindo o da complexidade cognitiva.</p>
+    </div>
+  </div>
+  <aside class="notes"><p class="who">Responde: <b>Alexandre</b></p>
+    <p>O interpretador tem a cobertura mais baixa porque faltam sobretudo caminhos de erro de execução. O TD do SonarQube e o nosso usam o mesmo modelo: soma dos tempos de correção, 30 minutos por linha e a mesma grelha de A a E.</p>
+  </aside>
+</section>
+
+<!-- ------------------------------------------------------- A6 -->
+<section class="slide s-appx" data-part="apendice" data-title="A6 · Como reproduzir">
+  <div class="kicker"><span class="kicker__num">A6</span>Apêndice</div>
+  <h2 class="title">Tudo se reproduz com Python 3.12 e o <span class="id">parsy</span>:<br>as seeds são fixas e as tabelas saem iguais.</h2>
+  <div class="cols cols--2-1" style="margin-top:24px">
+<pre class="code"><div class="code__head"><b>a partir de src/</b><span>Python ≥ 3.12 · pip install parsy</span></div><span class="c"># métricas, smells e TD (minutos e euros)</span>
+python main.py --analyze ../spec/examples/prime_check
+python main.py --analyze --salary <span class="n">48000</span> ../examples/inventory.sdvm
+
+<span class="c"># eliminação e injeção (reprodutível)</span>
+python main.py --refactor --readability ../examples/statistics.sdvm
+python main.py --inject <span class="n">3</span> --seed <span class="n">3</span> ../spec/examples/factorial
+
+<span class="c"># o comportamento mantém-se?</span>
+python main.py --verify --inject <span class="n">6</span> --seed <span class="n">3</span> --stdin <span class="n">5</span> ../spec/examples/factorial
+
+<span class="c"># tabelas do relatório (~3 min) e testes</span>
+python experiments.py
+cd .. &amp;&amp; python -m unittest discover tests</pre>
+    <div class="card">
+      <h3>No repositório</h3>
+      <ul class="bul">
+        <li><span class="id">relatorio.md</span>: o relatório final</li>
+        <li><span class="id">plano_e_arquitetura_do_projeto_sdvm.md</span>: desenho e registo de alterações</li>
+        <li><span class="id">examples/</span>: os dois programas com smells</li>
+        <li><span class="id">spec/</span>: a gramática da turma (submódulo)</li>
+        <li><span class="id">docs/</span>: esta apresentação</li>
+      </ul>
+    </div>
+  </div>
+  <aside class="notes"><p class="who">Responde: <b>Francisco</b></p>
+    <p>A pyztrategic já vem em src, copiada sem alterações da ficha TP7. O SonarQube corre à parte, com as instruções do README.</p>
+  </aside>
+</section>
+
+</div>
+</div>
+
+<!-- interface -->
+<div class="hud" id="hud" role="toolbar" aria-label="Controlos da apresentação">
+  <button data-act="prev" title="Anterior (←)" aria-label="Anterior">‹</button>
+  <span class="hud__count" id="hudCount">1 / 1</span>
+  <button data-act="next" title="Seguinte (→)" aria-label="Seguinte">›</button>
+  <span class="hud__timer" id="hudTimer" title="Cronómetro (S inicia ou pausa, R repõe)">00:00</span>
+  <button data-act="presenter" title="Vista do apresentador (P)">Apresentador <kbd>P</kbd></button>
+  <button data-act="notes" title="Notas (N)">Notas <kbd>N</kbd></button>
+  <button data-act="overview" title="Visão geral (O)">Visão geral <kbd>O</kbd></button>
+  <button data-act="fullscreen" title="Ecrã inteiro (F)">⛶</button>
+  <button data-act="help" title="Atalhos (?)">?</button>
+</div>
+<div class="notes-panel" id="notesPanel" hidden><h4 id="notesTitle"></h4><div id="notesBody"></div></div>
+<div class="overlay" id="overview" hidden><div class="overview" id="overviewGrid"></div></div>
+<div class="overlay" id="help" hidden>
+  <div class="help">
+    <h2>Atalhos</h2>
+    <dl>
+      <dt>→ · Espaço · PgDn</dt><dd>Diapositivo seguinte</dd>
+      <dt>← · PgUp</dt><dd>Diapositivo anterior</dd>
+      <dt>Home · End</dt><dd>Primeiro · último</dd>
+      <dt>P</dt><dd>Vista do apresentador numa janela à parte (notas, cronómetro e diapositivo seguinte)</dd>
+      <dt>N</dt><dd>Mostrar ou esconder as notas</dd>
+      <dt>O</dt><dd>Visão geral de todos os diapositivos</dd>
+      <dt>S · R</dt><dd>Iniciar ou pausar · repor o cronómetro (15 min de apresentação, 5 por pessoa)</dd>
+      <dt>B · .</dt><dd>Ecrã preto (útil ao mudar para a demonstração)</dd>
+      <dt>F</dt><dd>Ecrã inteiro</dd>
+      <dt>Ctrl + P</dt><dd>Imprimir ou guardar em PDF, um diapositivo por página</dd>
+      <dt>Esc</dt><dd>Fechar</dd>
+    </dl>
+  </div>
+</div>
+<div class="blackout" id="blackout" hidden></div>
+
+<script>
+(() => {
+  "use strict";
+  const NS = "mes-sdvm-g4";
+  const W = 1600, H = 900;
+  const viewport = document.getElementById("viewport");
+  const stage = document.getElementById("stage");
+  const slides = Array.from(stage.querySelectorAll(".slide"));
+  const isPresenter = new URLSearchParams(location.search).has("presenter");
+  const PARTS = [
+    { key: "f", label: "Linguagem e estratégias · Francisco", min: 5, t: "5′", end: 300 },
+    { key: "d", label: "Smells e TD · David", min: 5, t: "5′", end: 600 },
+    { key: "a", label: "Validação e resultados · Alexandre", min: 4.5, t: "4′30″", end: 870 },
+    { key: "fecho", label: "Conclusão", min: 2, t: "30″", end: 900 },
+  ];
+  const mainCount = slides.filter((s) => s.dataset.part !== "apendice").length;
+  const pad = (n) => String(n).padStart(2, "0");
+  const partIndex = (s) => ({ capa: 0, f: 0, d: 1, a: 2, fecho: 3 })[s.dataset.part] ?? -1;
+
+  /* rodapé de cada diapositivo (também aparece na impressão) */
+  slides.forEach((s, k) => {
+    if (s.dataset.part === "capa") return;
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    const brand = '<div class="foot__brand"><b>MES</b> · SDVM · Grupo 4</div>';
+    let track;
+    if (s.dataset.part === "apendice") {
+      track = '<div class="foot__appendix">Apêndice · para perguntas</div>';
+    } else {
+      const cur = partIndex(s);
+      track = '<div class="foot__track">' + PARTS.map((p, i) =>
+        `<div class="foot__seg${i < cur ? " is-done" : i === cur ? " is-current" : ""}" style="flex:${p.min}"><span>${p.label} · ${p.t}</span></div>`
+      ).join("") + "</div>";
+    }
+    const num = s.dataset.part === "apendice" ? s.querySelector(".kicker__num").textContent : `${pad(k + 1)} / ${pad(mainCount)}`;
+    foot.innerHTML = brand + track + `<div class="foot__num">${num}</div>`;
+    s.appendChild(foot);
+  });
+
+  /* tabela de rastreabilidade: cada ID numa peça que não parte */
+  document.querySelectorAll("td.ids").forEach((td) => {
+    td.innerHTML = td.textContent.split(" · ").map((id) => `<span class="id">${id}</span>`).join('<span class="sep">·</span> ');
+  });
+  document.querySelectorAll("td.ok").forEach((td) => {
+    td.innerHTML = '<span class="pass"><svg class="icon"><use href="#i-check"/></svg>Passa</span>';
+  });
+
+  /* forma de onda da capa (determinística) */
+  (function wave() {
+    const path = document.querySelector("#wave path");
+    if (!path) return;
+    let seed = 7, d = "";
+    const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    for (let x = 0; x < 600; x += 4) {
+      const env = 0.35 + 0.65 * Math.abs(Math.sin(x / 47)) * (0.6 + 0.4 * Math.sin(x / 13));
+      const a = Math.max(1.2, 16 * env * (0.45 + 0.55 * rnd()));
+      d += `M${x} ${17 - a}h2.4v${a * 2}h-2.4z`;
+    }
+    path.setAttribute("d", d);
+  })();
+
+  /* escala */
+  function fit() {
+    const box = isPresenter ? document.querySelector(".pv__main") : viewport;
+    const r = box.getBoundingClientRect();
+    stage.style.setProperty("--scale", Math.min(r.width / W, r.height / H));
+  }
+
+  /* navegação */
+  let current = 0;
+  let peer = null;
+  function send(msg) {
+    try { if (peer && !peer.closed) peer.postMessage(Object.assign({ ns: NS }, msg), "*"); } catch (e) { /* janela fechada */ }
+  }
+  function go(n, opts = {}) {
+    n = Math.max(0, Math.min(slides.length - 1, n));
+    const prev = current;
+    slides.forEach((s, k) => {
+      s.classList.toggle("is-active", k === n);
+      s.classList.toggle("is-past", k < n);
+      s.setAttribute("aria-hidden", k === n ? "false" : "true");
+    });
+    current = n;
+    if (!isPresenter) history.replaceState(null, "", "#" + (n + 1));
+    if (prev === 0 && n > 0 && !timer.running && timer.acc === 0) startTimer();
+    updateUI();
+    if (!opts.remote) send({ type: "go", n });
+  }
+  const next = () => go(current + 1);
+  const prev = () => go(current - 1);
+
+  /* cronómetro (15 min, com alvo por parte) */
+  const timer = { running: false, startedAt: 0, acc: 0 };
+  const elapsed = () => timer.acc + (timer.running ? Date.now() - timer.startedAt : 0);
+  function startTimer() { if (!timer.running) { timer.running = true; timer.startedAt = Date.now(); syncTimer(); } }
+  function toggleTimer() { if (timer.running) { timer.acc = elapsed(); timer.running = false; } else { timer.running = true; timer.startedAt = Date.now(); } syncTimer(); }
+  function resetTimer() { timer.running = false; timer.acc = 0; timer.startedAt = 0; syncTimer(); }
+  function syncTimer(remote) { renderTimer(); if (!remote) send({ type: "timer", state: Object.assign({}, timer, { now: Date.now() }) }); }
+  function fmt(ms) { const t = Math.floor(ms / 1000); return pad(Math.floor(t / 60)) + ":" + pad(t % 60); }
+  function targetFor(n) {
+    const i = partIndex(slides[n]);
+    return i >= 0 && i < PARTS.length ? PARTS[i] : PARTS[PARTS.length - 1];
+  }
+  function renderTimer() {
+    const ms = elapsed(), t = ms / 1000, target = targetFor(current);
+    const cls = t > target.end ? "is-over" : t > target.end - 20 ? "is-warn" : "";
+    const hudT = document.getElementById("hudTimer");
+    if (hudT) { hudT.textContent = fmt(ms) + " / 15:00"; hudT.className = "hud__timer " + cls; }
+    const clock = document.getElementById("pvClock");
+    if (clock) {
+      clock.textContent = fmt(ms);
+      clock.className = "pv__clock " + cls;
+      document.getElementById("pvTarget").textContent = slides[current].dataset.part === "apendice"
+        ? "Apêndice · fora do tempo da apresentação"
+        : `${target.label} · termina aos ${fmt(target.end * 1000)} · total 15:00`;
+      document.getElementById("pvToggle").textContent = timer.running ? "Pausar" : (timer.acc ? "Retomar" : "Iniciar");
+    }
+  }
+  setInterval(renderTimer, 250);
+
+  /* notas, visão geral, ajuda */
+  const notesPanel = document.getElementById("notesPanel");
+  function notesHTML(n) { const a = slides[n].querySelector(".notes"); return a ? a.innerHTML : "<p>Sem notas.</p>"; }
+  function updateUI() {
+    const label = slides[current].dataset.part === "apendice"
+      ? slides[current].querySelector(".kicker__num").textContent
+      : `${current + 1} / ${mainCount}`;
+    const hc = document.getElementById("hudCount"); if (hc) hc.textContent = label;
+    if (!notesPanel.hidden) {
+      document.getElementById("notesTitle").textContent = slides[current].dataset.title;
+      document.getElementById("notesBody").innerHTML = notesHTML(current);
+    }
+    if (isPresenter) renderPresenter();
+    renderTimer();
+  }
+  function toggleNotes() { notesPanel.hidden = !notesPanel.hidden; updateUI(); }
+
+  function mini(slide, box) {
+    const clone = slide.cloneNode(true);
+    clone.classList.add("is-active"); clone.classList.remove("is-past");
+    clone.removeAttribute("aria-hidden");
+    clone.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+    box.innerHTML = ""; box.appendChild(clone);
+    const fitMini = () => { clone.style.transform = `scale(${box.clientWidth / W})`; };
+    fitMini();
+    return fitMini;
+  }
+  const overview = document.getElementById("overview");
+  function toggleOverview(force) {
+    const show = force ?? overview.hidden;
+    overview.hidden = !show;
+    if (!show) return;
+    const grid = document.getElementById("overviewGrid");
+    grid.innerHTML = "";
+    slides.forEach((s, k) => {
+      const b = document.createElement("button");
+      b.className = "ov-item" + (k === current ? " is-current" : "");
+      b.innerHTML = `<div class="ov-thumb"></div><div class="ov-cap"><b>${s.dataset.part === "apendice" ? s.querySelector(".kicker__num").textContent : pad(k + 1)}</b>${s.dataset.title}</div>`;
+      b.addEventListener("click", () => { toggleOverview(false); go(k); });
+      grid.appendChild(b);
+      requestAnimationFrame(() => mini(s, b.querySelector(".ov-thumb")));
+    });
+    const cur = grid.children[current]; if (cur) cur.focus();
+  }
+  const help = document.getElementById("help");
+  const blackout = document.getElementById("blackout");
+  function closeAll() { overview.hidden = true; help.hidden = true; blackout.hidden = true; }
+
+  function fullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  }
+
+  /* vista do apresentador */
+  let presenterWin = null;
+  function openPresenter() {
+    const url = location.href.split("#")[0].split("?")[0] + "?presenter#" + (current + 1);
+    presenterWin = window.open(url, "mes-sdvm-apresentador", "width=1280,height=800");
+    if (presenterWin) peer = presenterWin;
+  }
+  let fitNext = null;
+  function renderPresenter() {
+    document.getElementById("pvNotes").innerHTML = notesHTML(current);
+    const nb = document.getElementById("pvNext");
+    const nt = document.getElementById("pvNextTitle");
+    if (current + 1 < slides.length) { fitNext = mini(slides[current + 1], nb); nt.textContent = slides[current + 1].dataset.title; }
+    else { nb.innerHTML = ""; fitNext = null; nt.textContent = "Fim"; }
+    document.getElementById("pvCount").textContent = slides[current].dataset.part === "apendice"
+      ? slides[current].querySelector(".kicker__num").textContent : `${current + 1} / ${mainCount}`;
+  }
+  if (isPresenter) {
+    document.body.classList.add("is-presenter");
+    document.title = "Apresentador · " + document.title;
+    const pv = document.createElement("div");
+    pv.className = "pv";
+    pv.innerHTML = `
+      <div class="pv__main"></div>
+      <aside class="pv__side">
+        <div class="pv__box"><div class="pv__label">Tempo</div><div class="pv__clock" id="pvClock">00:00</div><div class="pv__target" id="pvTarget"></div>
+          <div class="pv__row"><button id="pvToggle">Iniciar</button><button data-pv="reset">Repor</button><button data-pv="black">Ecrã preto</button></div></div>
+        <div class="pv__box"><div class="pv__label">A seguir</div><div class="pv__next" id="pvNext"></div><div class="pv__nexttitle" id="pvNextTitle"></div></div>
+        <div class="pv__box pv__notes"><div class="pv__label">Notas</div><div id="pvNotes"></div></div>
+        <div class="pv__row"><button data-pv="prev">‹ Anterior</button><span class="pv__count" id="pvCount"></span><button data-pv="next">Seguinte ›</button></div>
+      </aside>`;
+    document.body.appendChild(pv);
+    pv.querySelector(".pv__main").appendChild(stage);
+    viewport.remove();
+    document.getElementById("hud").remove();
+    pv.addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.id === "pvToggle") toggleTimer();
+      else if (b.dataset.pv === "reset") resetTimer();
+      else if (b.dataset.pv === "prev") prev();
+      else if (b.dataset.pv === "next") next();
+      else if (b.dataset.pv === "black") send({ type: "black" });
+    });
+    peer = window.opener;
+    send({ type: "hello" });
+  }
+
+  window.addEventListener("message", (e) => {
+    const d = e.data;
+    if (!d || d.ns !== NS) return;
+    if (d.type === "hello") { peer = e.source; send({ type: "go", n: current }); syncTimer(); }
+    else if (d.type === "go") go(d.n, { remote: true });
+    else if (d.type === "timer") {
+      const skew = Date.now() - d.state.now;
+      timer.running = d.state.running; timer.acc = d.state.acc; timer.startedAt = d.state.startedAt + skew;
+      syncTimer(true);
+    } else if (d.type === "black" && !isPresenter) blackout.hidden = !blackout.hidden;
+  });
+
+  /* entrada */
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key;
+    if (k === "Escape") { closeAll(); return; }
+    if (!overview.hidden && !["o", "O"].includes(k)) return;
+    switch (k) {
+      case "ArrowRight": case "ArrowDown": case "PageDown": case " ": case "Enter": e.preventDefault(); next(); break;
+      case "ArrowLeft": case "ArrowUp": case "PageUp": case "Backspace": e.preventDefault(); prev(); break;
+      case "Home": go(0); break;
+      case "End": go(mainCount - 1); break;
+      case "n": case "N": if (!isPresenter) toggleNotes(); break;
+      case "o": case "O": toggleOverview(); break;
+      case "p": case "P": if (!isPresenter) openPresenter(); break;
+      case "s": case "S": toggleTimer(); break;
+      case "r": case "R": resetTimer(); break;
+      case "b": case "B": case ".": if (isPresenter) send({ type: "black" }); else blackout.hidden = !blackout.hidden; break;
+      case "f": case "F": fullscreen(); break;
+      case "?": help.hidden = !help.hidden; break;
+    }
+  });
+  if (!isPresenter) {
+    viewport.addEventListener("click", (e) => {
+      if (e.target.closest("a,button")) return;
+      const r = viewport.getBoundingClientRect();
+      (e.clientX - r.left) < r.width * 0.3 ? prev() : next();
+    });
+    let tx = null;
+    viewport.addEventListener("touchstart", (e) => { tx = e.touches[0].clientX; }, { passive: true });
+    viewport.addEventListener("touchend", (e) => {
+      if (tx === null) return;
+      const dx = e.changedTouches[0].clientX - tx; tx = null;
+      if (Math.abs(dx) > 40) (dx < 0 ? next : prev)();
+    });
+    const hud = document.getElementById("hud");
+    let hideT = null;
+    const showHud = () => { hud.classList.add("is-visible"); clearTimeout(hideT); hideT = setTimeout(() => { if (!hud.matches(":hover")) hud.classList.remove("is-visible"); }, 2500); };
+    document.addEventListener("mousemove", showHud);
+    hud.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const b = e.target.closest("button"); if (!b) return;
+      ({ prev, next, presenter: openPresenter, notes: toggleNotes, overview: () => toggleOverview(), fullscreen, help: () => { help.hidden = !help.hidden; } })[b.dataset.act]?.();
+    });
+  }
+  [overview, help, blackout].forEach((el) => el.addEventListener("click", (e) => { if (e.target === el || el === blackout) el.hidden = true; }));
+  window.addEventListener("resize", () => { fit(); if (fitNext) fitNext(); });
+  window.addEventListener("hashchange", () => { if (!isPresenter) { const n = parseInt(location.hash.slice(1), 10); if (n && n - 1 !== current) go(n - 1); } });
+
+  fit();
+  const start = parseInt(location.hash.slice(1), 10);
+  go(Number.isFinite(start) && start > 0 ? start - 1 : 0, { remote: true });
+})();
+</script>
+</body>
+</html>

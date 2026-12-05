@@ -11,6 +11,11 @@ __pycache__/
 *.pyc
 .venv/
 
+# Cobertura e SonarQube (gerados)
+.coverage
+coverage.xml
+.scannerwork/
+
 # Editores / SO
 .vscode/
 .idea/
