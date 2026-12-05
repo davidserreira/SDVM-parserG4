@@ -360,7 +360,7 @@ O SonarQube não analisa SDVM, por isso aplicámo-lo ao código Python do projet
 | :--- | ---: | ---: |
 | Quality gate | falha | **aprovado** |
 | Bugs · code smells | 1 · 1 | **0 · 0** |
-| Cobertura | 90,4% | **95,9%** |
+| Cobertura | 90,4% | **96,3%** |
 | Technical Debt | 10 min | **0 min** |
 
 O bug era um teste cuja asserção comparava a mesma expressão dos dois lados, ou seja, nunca podia falhar (S5863).
