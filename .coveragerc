@@ -1,0 +1,10 @@
+# Cobertura dos testes (pip install coverage), lida pelo SonarQube:
+#   coverage run -m unittest discover tests && coverage xml
+[run]
+source = src
+omit = src/pyztrategic/*
+# caminhos relativos, para o scanner (que corre num contentor) encontrar os ficheiros
+relative_files = True
+
+[xml]
+output = coverage.xml
