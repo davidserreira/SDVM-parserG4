@@ -211,7 +211,7 @@ Para o grupo saber o que mudou em cada contribuição. Mais recente primeiro.
 | Ficheiro | Alteração |
 | :--- | :--- |
 | `relatorio.md` | **novo**: relatório final |
-| `docs/apresentacao.html` | **nova**: apresentação final (15 min, 5 por elemento; notas do orador, vista do apresentador e apêndice para perguntas) |
+| `docs/apresentacao.html` | **nova**: apresentação final (17 diapositivos, 15 min, 5 por elemento; notas do orador e vista do apresentador) |
 | `sonar-project.properties`, `.coveragerc`, `.gitignore` | **novos**: análise do código do projeto com o SonarQube (com cobertura); a `pyztrategic` fica excluída (código de terceiros) |
 | `src/interpreter.py` | **corrigido** (encontrado na revisão e pelo SonarQube): `break`/`continue` fora de um ciclo escapavam como exceção interna do Python e podiam atravessar uma chamada e interromper o ciclo de quem chamou; converter `inf`/`nan` para `int` dava `OverflowError`; `outcome` devolve sempre 3 elementos (code smell S8495 do SonarQube) |
 | `src/smells.py` | **novo** smell NB (Nested Block): achata blocos sem declarações, que o IB e o DC deixavam (`{ print(x); }`); a injeção de IB passa a usar qualquer variável `int` com valor definido visível no ponto (de 3/15 para 10/15 exemplos com candidatos). **Custos = tempos das regras equivalentes do SonarQube** (campo `sonar`), com custo linear em MS e CX (`Finding.gap`, `finding_cost`) |
