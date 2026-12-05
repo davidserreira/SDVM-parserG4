@@ -12,13 +12,15 @@ Já existe um **primeiro esboço** que implementa o plano. Os módulos estão em
 | Tarefa (enunciado) | Onde | Estado do esboço |
 | :--- | :--- | :--- |
 | Parser + AST | `parser_sdvm.py`, `ast_sdvm.py` | feito (15/15 exemplos) |
-| Catálogo de smells e refactorings | `smells.py` (`SMELLS`), §3 | 16 smells |
-| Refactoring / eliminação de smells | `smells.refactor` (`innermost`) | 7 smells automáticos + 2 de legibilidade (SI: Rename, MN: Name the Constant), ver §3.3 |
+| Catálogo de smells e refactorings | `smells.py` (`SMELLS`), §3 | 17 smells |
+| Refactoring / eliminação de smells | `smells.refactor` (`innermost`) | 8 smells automáticos (7 injetáveis + NB) + 2 de legibilidade (SI: Rename, MN: Name the Constant), ver §3.3 |
 | Injeção aleatória de smells (`once_randomTP`) | `strategies_ext.once_randomTP`, `smells.inject` | 7 smells injetáveis |
-| Cálculo de Technical Debt | `metrics.technical_debt`, §4 | feito |
+| Cálculo de Technical Debt | `metrics.technical_debt`, §4 | feito: custos das regras do SonarQube, em minutos e em euros |
 | Métricas (LOC, ifs, CC, nº de smells, TD, ...) | `metrics.py`, §5 | feito, com Halstead |
 | Mini-interpretador SDVM (validar que o refactoring não muda o comportamento) | `interpreter.py`, §7 | feito (`--run`, `--verify`) |
-| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 58 testes |
+| Validação (teste de software, tema da cadeira) | `tests/test_sdvm.py`, §7 | 70 testes, cobertura 96% |
+| Experiências para o relatório | `experiments.py`, `examples/` | feito (`relatorio.md` §8) |
+| SonarQube no código fonte do projeto | `sonar-project.properties`, `.coveragerc` | feito: quality gate OK, 0 issues (`relatorio.md` §9) |
 
 ## 1. O `pyztrategic` aplicado à nossa AST (verificado com testes)
 
@@ -75,37 +77,38 @@ python -m unittest discover tests -v              # a partir da raiz do reposit�
 
 ### 3.1 Automáticos (deteção + refactoring + injeção)
 
-| Código | Smell (base teórica) | Refactoring e condição de segurança | Injeção | TD (min) |
+| Código | Smell (base teórica) | Refactoring e condição de segurança | Injeção | TD (min, regra SonarQube) |
 | :--- | :--- | :--- | :--- | :---: |
-| RB | **Redundant Boolean** (hlint, Stinky "redundant boolean check") | `e == true`, `e != false`, `!!e`, `e && true`, `e \|\| false` → `e`; `e == false` → `!e`; `if (c) return true; else return false;` → `return c;`. **Só se `e`/`c` for `bool`** (em C, `2 == true` é falso) | `e` bool → `e == true` ou `!!e` | 5 |
-| CI | **Collapsible Nested If** (AutoRefactor CollapseIfStatements) | `if (a) { if (b) s }` → `if (a && b) s`. **Só sem `else`** em nenhum dos dois; o printer põe parênteses quando há `\|\|` | `if (a && b) s` → `if (a) { if (b) s }` | 10 |
-| DC | **Dead Code** (ProgramRefactoring, slide 10; AutoRefactor `if(false)`) | remove instruções depois de `return`/`break`/`continue` num bloco; `if (true) A else B` → `A`; `if (false) A else B` → `B`; remove `while (false)` (dentro ou fora de blocos) | cópia de uma instrução dentro de `if (false) { }` ou depois do `return` final | 10 |
-| IB | **Identical Branches** (AutoRefactor CommonCodeInIfElse) | `if (c) A else A` (mesmo com chavetas assimétricas `{ A } else A`) → `A`. **Só se `c` não tiver chamadas** | `s` → `if (p > 0) s else s`, com `p` um parâmetro int. Nunca envolve declarações (mudaria o âmbito) e não usa `if (true)` (seria também DC) | 10 |
-| RA | **Redundant Arithmetic** (Let.hs / ficha de estratégias: `x+0`, `x*1`) | `e + 0`, `e - 0`, `e * 1`, `e / 1` → `e`. **Só se `e` for int/double** (`c + 0` com `c` char imprime 97). `e * 0` → `0` **só com `e` int e sem chamadas** | `e` → `e + 0` ou `e * 1` | 5 |
-| SA | **Self-Assignment** (variante de dead code; regra comum no SonarQube) | remove `x = x;` (dentro ou fora de blocos) | `x = x;` depois de uma atribuição a `x` | 5 |
-| UV | **Unused Variable** (variante de dead code) | remove a declaração local nunca lida, **se nunca for escrita e o inicializador não tiver chamadas**; nos outros casos só a reporta. Conservador com shadowing | `int tempN = 0;` no início de uma função (nome novo; os identificadores não podem começar por `_`) | 10 |
+| RB | **Redundant Boolean** (hlint, Stinky "redundant boolean check") | `e == true`, `e != false`, `!!e`, `e && true`, `e \|\| false` → `e`; `e == false` → `!e`; `if (c) return true; else return false;` → `return c;`. **Só se `e`/`c` for `bool`** (em C, `2 == true` é falso) | `e` bool → `e == true` ou `!!e` | 5 (S1125) |
+| CI | **Collapsible Nested If** (AutoRefactor CollapseIfStatements) | `if (a) { if (b) s }` → `if (a && b) s`. **Só sem `else`** em nenhum dos dois; o printer põe parênteses quando há `\|\|` | `if (a && b) s` → `if (a) { if (b) s }` | 5 (S1066) |
+| DC | **Dead Code** (ProgramRefactoring, slide 10; AutoRefactor `if(false)`) | remove instruções depois de `return`/`break`/`continue` num bloco; `if (true) A else B` → `A`; `if (false) A else B` → `B`; remove `while (false)` (dentro ou fora de blocos) | cópia de uma instrução dentro de `if (false) { }` ou depois do `return` final | 5 (S1763) |
+| IB | **Identical Branches** (AutoRefactor CommonCodeInIfElse) | `if (c) A else A` (mesmo com chavetas assimétricas `{ A } else A`) → `A`. **Só se `c` não tiver chamadas** | `s` → `if (v > 0) s else s`, com `v` uma variável `int` visível e com valor definido (parâmetro, global declarada antes, declaração com inicializador anterior no bloco, contador do `for`). Nunca envolve declarações (mudaria o âmbito) e não usa `if (true)` (seria também DC) | 15 (S3923) |
+| NB | **Nested Block** (SonarQube S1199) | `{ a; { b; c } }` → `{ a; b; c }`, **só se o bloco interior não declarar variáveis** (senão mudava o âmbito). Aparece sobretudo como passo intermédio do IB e do DC | — (não injetável) | 10 (S1199) |
+| RA | **Redundant Arithmetic** (Let.hs / ficha de estratégias: `x+0`, `x*1`) | `e + 0`, `e - 0`, `e * 1`, `e / 1` → `e`. **Só se `e` for int/double** (`c + 0` com `c` char imprime 97). `e * 0` → `0` **só com `e` int e sem chamadas** | `e` → `e + 0` ou `e * 1` | 5 (sem regra; como S1125) |
+| SA | **Self-Assignment** (variante de dead code; regra comum no SonarQube) | remove `x = x;` (dentro ou fora de blocos) | `x = x;` depois de uma atribuição a `x` | 3 (S1656) |
+| UV | **Unused Variable** (variante de dead code) | remove a declaração local nunca lida, **se nunca for escrita e o inicializador não tiver chamadas**; nos outros casos só a reporta. Conservador com shadowing | `int tempN = 0;` no início de uma função (nome novo; os identificadores não podem começar por `_`) | 5 (S1481) |
 
 ### 3.2 Estruturais (deteção, entram no diagnóstico e no TD)
 
 Os limiares vêm dos slides de CodeSmells 17–25 (smells em código não-OO). Estão em `smells.py`. 🗳️
 
-| Código | Smell | Regra no esboço | Refactoring da teoria (trabalho futuro) | TD (min) |
+| Código | Smell | Regra no esboço | Refactoring da teoria (trabalho futuro) | TD (min, regra SonarQube) |
 | :--- | :--- | :--- | :--- | :---: |
-| LF | Long Function | NCLOC (pretty) > **40** (slides: ~40–50; o plano antigo usava 30) | Extract Function | 30 |
-| LP | Long Parameter List | ≥ 4 parâmetros | Introduce Parameter Object (não há structs: só reportar) | 20 |
-| DN | Deep Nesting | profundidade de if/while/for > 3 (`else if` não conta como mais um nível) | Extract Function / guard clauses | 20 |
-| GM | Global Mutable State | função escreve numa global (atribuição ou `read`) | Replace Global with Parameter | 25 |
-| MN | Magic Number | literal fora de {0, 1}; não conta o valor (positivo ou negativo) que inicializa uma declaração (`int max = 100;`, `int min = -100;`) | Name the Constant — **implementado, ver §3.3** | 5 |
-| MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant — **impossível**: a linguagem não tem tipo `string`, ver §3.3 | 5 |
-| SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica) — **implementado, ver §3.3** | 5 |
-| CX | Complex Conditional | **novo** (CodeSmells, slide 16): ≥ 3 operadores `&&`/`\|\|` numa condição | Decompose Conditional | 15 |
-| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios (sem dupla contagem de janelas sobrepostas) | Extract Function | 25 |
+| LF | Long Function | NCLOC (pretty) > **40** (slides: ~40–50; o plano antigo usava 30) | Extract Function | 20 (S138) |
+| LP | Long Parameter List | ≥ 4 parâmetros | Introduce Parameter Object (não há structs: só reportar) | 20 (S107) |
+| DN | Deep Nesting | profundidade de if/while/for > 3 (`else if` não conta como mais um nível) | Extract Function / guard clauses | 10 (S134) |
+| GM | Global Mutable State | função escreve numa global (atribuição ou `read`) | Replace Global with Parameter | 20 (S2696) |
+| MN | Magic Number | literal fora de {0, 1}; não conta o valor (positivo ou negativo) que inicializa uma declaração (`int max = 100;`, `int min = -100;`) | Name the Constant — **implementado, ver §3.3** | 5 (S109) |
+| MS | Magic String | **novo**: a mesma string aparece ≥ 2 vezes | Name the Constant — **impossível**: a linguagem não tem tipo `string`, ver §3.3 | 2 + 2 por repetição (S1192) |
+| SI | Short Identifier | nomes de 1 carácter (exceto os contadores do `for`) | **Rename** (padrão `renameDefs`/`renameUses` da teórica) — **implementado, ver §3.3** | 2 (S117) |
+| CX | Complex Conditional | **novo** (CodeSmells, slide 16): ≥ 3 operadores `&&`/`\|\|` numa condição | Decompose Conditional | 5 + 1 por operador a mais (S1067) |
+| DUP | Duplicated Code | ≥ 3 instruções seguidas iguais em ≥ 2 sítios (sem dupla contagem de janelas sobrepostas) | Extract Function | 15 (S4144) |
 
 Não se aplicam ao SDVM: Feature Envy e Switch Statements, porque não há módulos nem `switch`. Comments e Long Lines precisariam do texto original, porque a AST perde os comentários.
 
 ### 3.3 Refactorings de legibilidade: Rename (SI) e Name the Constant (MN)
 
-Implementados em `smells.py` (`si_refactor`, `mn_refactor`). Ao contrário dos 7 automáticos, **não fazem parte do `refactor()` por omissão** (`opt_in=True`): mudam o texto do programa de forma mais subjetiva (nomes e constantes) e, por isso, não desfazem as injeções (a propriedade `refactor(inject(p)) == p` continua a valer só para os 7). Pedem-se com `refactor(p, readability=True)`, `refactor(p, codes={"SI"})` ou, na linha de comandos, `--refactor --readability`.
+Implementados em `smells.py` (`si_refactor`, `mn_refactor`). Ao contrário dos 8 automáticos (§3.1), **não fazem parte do `refactor()` por omissão** (`opt_in=True`): mudam o texto do programa de forma mais subjetiva (nomes e constantes) e, por isso, não desfazem as injeções (a propriedade `refactor(inject(p)) == p` continua a valer para os 7 injetáveis). Pedem-se com `refactor(p, readability=True)`, `refactor(p, codes={"SI"})` ou, na linha de comandos, `--refactor --readability`.
 
 | Refactoring | O que faz | Quando **não** se aplica (cautela) |
 | :--- | :--- | :--- |
@@ -123,15 +126,17 @@ Limitações, para dizer no relatório:
 Teoria (TechnicalDebt, slides 3–7): **principal** = esforço para refazer (refactoring); **juro** = esforço extra de manutenção enquanto a dívida não é paga. O cálculo concreto segue o SonarQube (o modelo SQALE simplificado):
 
 ```
-Principal  P   = Σ custo(smell)  +  Σ_funções max(0, CC(f) − 10) × 1 min
+Principal  P   = Σ custo(finding)  +  Σ_{funções com CC > 10} (10 + (CC(f) − 10) × 1) min
 Custo dev  C   = NCLOC × 30 min                      (valor por omissão do SonarQube)
 TD ratio   TDR = P / C
 Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
+Em euros       P (min) ÷ 60 × custo de uma hora de trabalho para a empresa (≈ 24,36 €/h)
 ```
 
 - O NCLOC é medido sobre o código **pretty-printed** (solução "common layout" dos slides de métricas), por isso antes e depois são comparáveis.
 - O **juro não é mensurável estaticamente**. Isto deve ser dito no relatório. Uma hipótese de proxy é pesar o custo de cada smell pelo número de chamadas à função onde está (fan-in). 🗳️
-- Os custos por smell (coluna TD) são estimativas nossas. 🗳️ Convém justificá-los no relatório. Uma referência possível são os tempos das regras equivalentes no SonarQube.
+- **Os custos por smell são os tempos de remediação das regras equivalentes do SonarQube** (coluna TD em §3.1 e §3.2), lidos no nosso servidor com `api/rules/show`. MS e CX são lineares, como no SonarQube ("linear with offset"); a complexidade segue a regra S1541. RA não tem regra equivalente e usa o tempo do RB; o SonarQube já não cria issues de duplicação, por isso o DUP usa a S4144.
+- **Euros** (`metrics.hourly_cost`): salário bruto anual de 34 000 € (mediana de um engenheiro de software em Portugal, 2026) × (1 + 23,75% de TSU + 1% de seguro de acidentes de trabalho) + subsídio de refeição de 10,46 €/dia × 230 dias = 44 821 €/ano, a dividir por 1840 h de trabalho. O salário muda-se com `--salary`. Fontes e sensibilidade no relatório (§6.3).
 
 ## 5. Métricas (`metrics.py`)
 
@@ -155,7 +160,7 @@ Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
 
 ## 7. Validação
 
-`tests/test_sdvm.py` (unittest, 58 testes, sem dependências extra):
+`tests/test_sdvm.py` (unittest, 70 testes, sem dependências extra):
 
 - `parse(pretty(p)) == p` para todos os exemplos, mais o dangling else e os parênteses;
 - os bugs nos workers não são engolidos; o `once_randomTP` é reprodutível;
@@ -178,23 +183,44 @@ Rating         A ≤ 5% < B ≤ 10% < C ≤ 20% < D ≤ 50% < E
 | `read` | lê a próxima palavra do input e converte para o tipo da variável | idem |
 | `char` | 8 bits, promovido a `int` nas contas | semântica de C |
 | Programa que não acaba | erro `StepLimitExceeded` ao fim de 1 000 000 passos | para os testes não bloquearem |
+| `char` com ou sem sinal | sem sinal (0–255): `(char) -1 + 0` dá 255 | em C depende do compilador (na maioria tem sinal) |
+| Divisão de `double` por zero | erro de execução | em C (IEEE 754) daria `inf`/`nan`; assim o resultado é o mesmo que nos inteiros |
+| `break`/`continue` fora de um ciclo | erro de execução (não atravessa chamadas de funções) | em C nem compila |
+| Converter `inf`/`nan` para `int`/`char` | erro de execução | em C é indefinido |
+| Recursão muito profunda (milhares de chamadas) | erro (`RecursionError`) | limite do Python; não acontece nos exemplos |
 
 Limitação: o interpretador não verifica tipos (não é um compilador). Um programa mal tipado pode correr mesmo que o C o rejeitasse.
 
 ## 8. Próximos passos
 
-1. 🗳️ Rever os limiares e os custos de TD em grupo e justificá-los no relatório.
-2. ~~**Mini-interpretador SDVM**~~ **feito** (`interpreter.py`, §7). Falta usá-lo nas experiências do relatório.
+1. 🗳️ Rever os limiares em grupo. ~~Custos de TD~~ **feitos**: são os tempos das regras equivalentes do SonarQube, e o TD também é dado em euros (§4).
+2. ~~**Mini-interpretador SDVM**~~ **feito** (`interpreter.py`, §7), e usado nas experiências do relatório.
 3. ~~Refactorings **Rename** (SI) e **Name the Constant** (MN)~~ **feitos** (§3.3). MS é impossível (sem tipo `string`). Faltam os outros refactorings estruturais da teoria: Extract Function (LF, DUP), Decompose Conditional (CX), Replace Global with Parameter (GM).
 4. Constant folding com a semântica de C (`-7/2 == -3`, `%` com o sinal do dividendo, nunca dobrar divisões por zero).
 5. Ambiente de tipos com âmbito por bloco (hoje é por função e conservador).
 6. Linhas nos findings: o parser não guarda posições. Com o parsy dá para usar `.mark()`.
-7. Experiências para o relatório: TD ao longo de N injeções e do refactoring (monitorização, TechnicalDebt slides 14–15), e comparação com o SonarQube sobre os mesmos programas.
-8. Afinar a injeção: a CI só tem candidatos quando já existe um `&&` sem `else`, por isso é rara nos exemplos.
+7. ~~Experiências para o relatório~~ **feitas** (`experiments.py`, `relatorio.md` §8). O SonarQube não analisa SDVM, por isso foi usado no código Python do projeto (`relatorio.md` §9).
+8. Afinar a injeção: a CI só tem candidatos quando já existe um `&&` sem `else` (1/15 exemplos). ~~O IB só tinha candidatos com parâmetros `int`~~ (melhorado: 10/15).
 
 ## 9. Registo de alterações
 
 Para o grupo saber o que mudou em cada contribuição. Mais recente primeiro.
+
+### 2026-12-05 (fecho do trabalho: SonarQube, experiências, relatório)
+
+| Ficheiro | Alteração |
+| :--- | :--- |
+| `relatorio.md` | **novo**: relatório final |
+| `docs/apresentacao.html` | **nova**: apresentação final (15 min, 5 por elemento; notas do orador, vista do apresentador e apêndice para perguntas) |
+| `sonar-project.properties`, `.coveragerc`, `.gitignore` | **novos**: análise do código do projeto com o SonarQube (com cobertura); a `pyztrategic` fica excluída (código de terceiros) |
+| `src/interpreter.py` | **corrigido** (encontrado na revisão e pelo SonarQube): `break`/`continue` fora de um ciclo escapavam como exceção interna do Python e podiam atravessar uma chamada e interromper o ciclo de quem chamou; converter `inf`/`nan` para `int` dava `OverflowError`; `outcome` devolve sempre 3 elementos (code smell S8495 do SonarQube) |
+| `src/smells.py` | **novo** smell NB (Nested Block): achata blocos sem declarações, que o IB e o DC deixavam (`{ print(x); }`); a injeção de IB passa a usar qualquer variável `int` com valor definido visível no ponto (de 3/15 para 10/15 exemplos com candidatos). **Custos = tempos das regras equivalentes do SonarQube** (campo `sonar`), com custo linear em MS e CX (`Finding.gap`, `finding_cost`) |
+| `src/metrics.py` | complexidade como a regra S1541 (10 min + 1 min por ponto acima de 10); **TD em euros** (`hourly_cost`, `TechnicalDebt.principal_eur`) |
+| `src/main.py` | TD em euros no `--analyze`, `--refactor` e `--compare`; opção `--salary` |
+| `src/experiments.py` | **novo**: as 6 experiências do relatório (tabelas Markdown, seeds fixas), incluindo o TD em euros por perfil salarial |
+| `examples/inventory.sdvm`, `examples/statistics.sdvm` | **novos**: programas com os 9 smells estruturais e com os 7 automáticos, para a demonstração |
+| `tests/test_sdvm.py` | de 58 para 70 testes (NB, condição do IB, interpretador, exemplos, experiências, todos os modos da CLI, custos do SonarQube, euros); `INPUTS` passa a vir de `experiments.py`; corrigido o S5863 do SonarQube |
+| `README.md` | estrutura, comandos novos e instruções do SonarQube |
 
 ### 2026-12-03 (revisão técnica e correções pós-merge)
 
