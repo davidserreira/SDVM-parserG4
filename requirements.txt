@@ -1,0 +1,3 @@
+parsy>=2.1
+# opcional, só para o relatório de cobertura usado pelo SonarQube:
+# coverage>=7
