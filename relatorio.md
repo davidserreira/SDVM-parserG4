@@ -33,7 +33,7 @@ casos). O refactoring desfez sempre exatamente a injeção, e as três versões 
 refatorada) imprimiram sempre o mesmo e passaram sempre na verificação de tipos.
 
 Por fim, analisámos o código do próprio projeto com o SonarQube. O quality gate passou de ERROR para OK: ficaram
-0 issues e a cobertura subiu para 95,9%.
+0 issues e a cobertura subiu para 96,3%.
 
 ## Índice
 
@@ -778,7 +778,8 @@ comparar o modelo de TD que implementámos com o do próprio SonarQube.
 
 ### 9.2 Resultados: antes e depois
 
-"Antes" é o código do `main` depois de juntarmos o trabalho de todos. "Depois" é a versão entregue.
+"Antes" é o código do `main` depois de juntarmos o trabalho de todos. "Depois" é a versão entregue, analisada de novo
+depois de acrescentarmos a verificação de tipos, as linhas dos findings, o Decompose Conditional e o Extract Function.
 
 | Medida (SonarQube) | Antes | Depois |
 | :--- | :---: | :---: |
@@ -791,13 +792,13 @@ comparar o modelo de TD que implementámos com o do próprio SonarQube.
 | Maintainability rating (SQALE) | A | A |
 | Technical Debt (`sqale_index`) | 10 min | **0 min** |
 | TD ratio (`sqale_debt_ratio`) | 0,0% | 0,0% |
-| Cobertura | 90,4% | **95,9%** |
+| Cobertura | 90,4% | **96,3%** |
 | Linhas duplicadas | 0,0% | 0,0% |
-| Ficheiros / funções | 9 / 198 | 10 / 226 |
-| NCLOC | 1976 | 2248 |
-| Complexidade ciclomática (total) | 557 | 639 |
-| Complexidade cognitiva (total) | 525 | 607 |
-| Densidade de comentários | 15,5% | 16,0% |
+| Ficheiros / funções | 9 / 198 | 11 / 264 |
+| NCLOC | 1976 | 2682 |
+| Complexidade ciclomática (total) | 557 | 802 |
+| Complexidade cognitiva (total) | 525 | 821 |
+| Densidade de comentários | 15,5% | 16,7% |
 
 ### 9.3 Issues encontradas e correções
 
@@ -821,22 +822,23 @@ Os testes novos (de 58 para 70) fizeram subir a cobertura.
 
 | Ficheiro | NCLOC | Complexidade | Cognitiva | Cobertura |
 | :--- | ---: | ---: | ---: | ---: |
-| `smells.py` | 663 | 288 | 257 | 97,7% |
-| `interpreter.py` | 327 | 85 | 93 | 89,7% |
-| `metrics.py` | 197 | 36 | 37 | 98,8% |
-| `main.py` | 186 | 54 | 65 | 92,6% |
-| `ast_sdvm.py` | 182 | 0 | 0 | 100% |
+| `smells.py` | 866 | 379 | 375 | 97,5% |
+| `interpreter.py` | 332 | 86 | 94 | 89,8% |
+| `typecheck.py` | 201 | 66 | 89 | 98,0% |
+| `metrics.py` | 198 | 37 | 42 | 98,8% |
+| `ast_sdvm.py` | 197 | 1 | 0 | 100% |
+| `main.py` | 190 | 55 | 66 | 92,7% |
 | `experiments.py` | 173 | 43 | 41 | 97,8% |
-| `pretty_printer.py` | 165 | 45 | 52 | 93,7% |
-| `parser_sdvm.py` | 157 | 20 | 5 | 100% |
+| `pretty_printer.py` | 165 | 45 | 52 | 95,6% |
+| `parser_sdvm.py` | 162 | 22 | 5 | 100% |
 | `strategies_ext.py` | 113 | 38 | 34 | 92,9% |
 | `analysis.py` | 85 | 30 | 23 | 98,8% |
-| **Total** | **2248** | **639** | **607** | **95,9%** |
+| **Total** | **2682** | **802** | **821** | **96,3%** |
 
-O `smells.py` concentra 30% do código e 45% da complexidade, o que é natural: é o catálogo, com um worker de deteção,
+O `smells.py` concentra 32% do código e 47% da complexidade, o que é natural: é o catálogo, com um worker de deteção,
 um de refactoring e um de injeção por smell, cada um com um `match` de vários casos. Mesmo assim, nenhuma função
 ultrapassa os limiares das regras do perfil *Sonar way* (incluindo o de complexidade cognitiva por função). O
-`interpreter.py` tem a cobertura mais baixa (89,7%): faltam sobretudo caminhos de erro de execução.
+`interpreter.py` tem a cobertura mais baixa (89,8%): faltam sobretudo caminhos de erro de execução.
 
 ### 9.5 O SonarQube e o nosso modelo de TD
 
