@@ -220,7 +220,8 @@ Para o grupo saber o que mudou em cada contribuição. Mais recente primeiro.
 | `src/experiments.py` | **novo**: as 6 experiências do relatório (tabelas Markdown, seeds fixas), incluindo o TD em euros por perfil salarial |
 | `examples/inventory.sdvm`, `examples/statistics.sdvm` | **novos**: programas com os 9 smells estruturais e com os 7 automáticos, para a demonstração |
 | `tests/test_sdvm.py` | de 58 para 70 testes (NB, condição do IB, interpretador, exemplos, experiências, todos os modos da CLI, custos do SonarQube, euros); `INPUTS` passa a vir de `experiments.py`; corrigido o S5863 do SonarQube |
-| `README.md` | estrutura, comandos novos e instruções do SonarQube |
+| `README.md` | reescrito para a entrega: o que o trabalho faz, instalação, como testar cada funcionalidade (com output de exemplo), catálogo, modelo de TD, resultados e SonarQube |
+| `requirements.txt` | **novo**: dependências (`parsy`) |
 
 ### 2026-12-03 (revisão técnica e correções pós-merge)
 
