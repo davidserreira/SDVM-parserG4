@@ -1,7 +1,7 @@
 # SDVM-parserG4: smells, refactoring e Technical Debt para a linguagem SDVM
 
 Trabalho prático de **Manutenção e Evolução de Software** (Mestrado em Engenharia Informática, Universidade do Minho,
-2026/27). **Grupo 4:** David Serreira, Francisco Maia, Alexandre Correia.
+2026/27). **Grupo 4:** David Serreira (pg65403), Francisco Maia (pg65408), Alexandre Correia (pg63919).
 
 Uma ferramenta, escrita em Python com **programação estratégica** (`pyztrategic`), que para programas escritos na
 linguagem SDVM:
