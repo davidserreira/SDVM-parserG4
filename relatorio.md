@@ -2,7 +2,7 @@
 
 **Manutenção e Evolução de Software** · Mestrado em Engenharia Informática · Universidade do Minho · 2026/27
 
-**Grupo 4** (`SDVM-parserG4`): David Serreira, Francisco Maia, Alexandre Correia
+**Grupo 4** (`SDVM-parserG4`): David Serreira (pg65403), Francisco Maia (pg65408), Alexandre Correia (pg63919)
 
 Apresentação: [`docs/apresentacao.html`](docs/apresentacao.html)
 
